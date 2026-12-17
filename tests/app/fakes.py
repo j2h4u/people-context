@@ -145,7 +145,13 @@ class FakePeopleRepository:
     def find_by_contact(self, query: str) -> list[tuple[Person, str]]:
         import re
 
+        from people_context.domain.contacts import normalize_profile_url
+
         value = query.strip()
+        try:
+            profile_url = normalize_profile_url(value)
+        except ValueError:
+            profile_url = None
         phone = re.sub(r"[\s().-]", "", value)
         matches = []
         for person in self.list_people():
@@ -154,6 +160,7 @@ class FakePeopleRepository:
                     ("external_id", contact.external_id, value),
                     ("username", contact.username.lstrip("@").casefold() if contact.username else None,
                      value.lstrip("@").casefold()),
+                    ("profile_url", contact.profile_url, profile_url),
                     ("phone", contact.phone, phone),
                     ("email", contact.email.casefold() if contact.email else None, value.casefold()),
                 ):

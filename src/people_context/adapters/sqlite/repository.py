@@ -11,6 +11,7 @@ from datetime import date, datetime
 from people_context.adapters.sqlite.contacts import load_contacts, save_contacts
 from people_context.adapters.sqlite.record_store import tenure_period
 from people_context.adapters.sqlite.unit_of_work import SqliteUnitOfWork
+from people_context.domain.contacts import normalize_profile_url
 from people_context.domain.person import Alias, AliasKind, Person
 from people_context.domain.shared import Sensitivity, normalize_name
 from people_context.ports.repository import (
@@ -293,18 +294,22 @@ class SqlitePeopleRepository:
         if not value:
             return []
         phone = re.sub(r"[\s().-]", "", value)
+        try:
+            profile_url = normalize_profile_url(value)
+        except ValueError:
+            profile_url = None
         rows = self._conn.execute(
-            "SELECT c.person_id, c.external_id, c.username, c.phone, c.email "
+            "SELECT c.person_id, c.external_id, c.username, c.phone, c.email, c.profile_url "
             "FROM person_contacts c JOIN persons p ON p.id = c.person_id "
             "WHERE p.deleted_at IS NULL AND (c.external_id = ? OR c.phone = ? "
-            "OR c.username_normalized = ? OR c.email_normalized = ?) "
+            "OR c.username_normalized = ? OR c.email_normalized = ? OR c.profile_url = ?) "
             "ORDER BY p.canonical_name, p.id, c.position",
-            (value, phone, value.lstrip("@").casefold(), value.casefold()),
+            (value, phone, value.lstrip("@").casefold(), value.casefold(), profile_url),
         ).fetchall()
         matches: dict[str, str] = {}
         for row in rows:
             for field, needle in (("external_id", value), ("username", value.lstrip("@").casefold()),
-                                  ("phone", phone), ("email", value.casefold())):
+                                  ("phone", phone), ("email", value.casefold()), ("profile_url", profile_url)):
                 stored = row[field]
                 if field == "username" and stored:
                     stored = stored.lstrip("@").casefold()

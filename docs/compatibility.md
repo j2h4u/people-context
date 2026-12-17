@@ -143,7 +143,7 @@ amendment surface, also accepts a person the possible-match rule lists.
 | Group detail | `people-context-group` | `1` | `pctx group show --json`, `get_group` |
 | Person memberships | `people-context-person-memberships` | `1` | `pctx group memberships --json`, `list_group_memberships` |
 | Shared connections | `people-context-shared-connections` | `1` | `pctx group shared --json`, `explain_shared_connections` |
-| Bootstrap sync bundle | `people-context-sync-bundle` | `13` | `pctx sync push` |
+| Bootstrap sync bundle | `people-context-sync-bundle` | `14` | `pctx sync push` |
 
 The documents differ in how a field addition is classified, because only one of them is read back by this
 project:
@@ -210,7 +210,7 @@ project:
   release therefore cannot tolerate *any* added field, so for this document a field addition is an incompatible
   change and advances `version`. The bundle is deliberately not additively extensible within a version.
 
-  `pctx sync push` emits **version 13** and `pctx sync pull` accepts **only version 13**. Earlier bundle versions
+  `pctx sync push` emits **version 14** and `pctx sync pull` accepts **only version 14**. Earlier bundle versions
   are refused; re-export from a current release to move data. A new field, collection, candidate type, or status
   value all advance the version, because a strict reader cannot fail closed on any of them.
 
@@ -296,10 +296,10 @@ the updated source installation.
 
 Migration 015 adds `dataset_identity` (one row: this database's merge identity, minted on open), `merge_links`,
 `merge_forget_markers`, and `merge_redirects`; no existing row is rewritten. `pctx merge export` writes a new
-`people-context-merge-bundle` document (version 1), read only by `pctx merge import`. Sync bundles advance from
+`people-context-merge-bundle` document (originally version 1), read only by `pctx merge import`. Sync bundles advance from
 version 11 to **12** because a still-reviewable merge batch travels as staging rows of five new candidate types
 (`merge_person`, `merge_record`, `merge_conflict`, `merge_removal`, `merge_local_merge`), and because an event time
 stored without a UTC offset now travels as stored instead of being refused. Version-11 and older bundles are
 refused; export a fresh bundle from the updated source installation.
 
-Structured contacts are included in sync bundle version 13 and merge bundle version 2.
+Structured contacts, including profile URLs, are included in sync bundle version 14 and merge bundle version 3.

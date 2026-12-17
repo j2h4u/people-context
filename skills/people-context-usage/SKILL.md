@@ -51,7 +51,10 @@ Pass each object as `contact` to a separate `manage_contacts` call.
 To find `@maya_work`, call `list_contacts` with `platform: "telegram"`,
 `field: "username"`, and `value: "@maya_work"`. To list Telegram contacts, use
 `platform: "telegram"`; add `person_id` to limit the list to one person. Exact field
-lookups also support `external_id`, `phone`, and `email` through `field` and `value`.
+lookups also support `external_id`, `phone`, `email`, and `profile_url` through `field` and `value`.
+Account contacts can include `profile_url`, including without a username or external ID.
+Profile URLs can also be passed to `resolve_person`, `get_person_context`, or the
+`list_contacts` text query; supported URL variants are normalized for lookup.
 Use `resolve_person(query="@maya_work")` for candidates or `get_person_context(person="101")` for a card.
 When available, supply the stable external ID on every update. Otherwise the username identifies
 the account. The role distinguishes separate associations. To change a key, add the new contact,

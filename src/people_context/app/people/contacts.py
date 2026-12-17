@@ -1,5 +1,6 @@
 """Manage structured contact information on a person."""
 
+import contextlib
 import re
 from typing import Literal
 
@@ -10,7 +11,7 @@ from people_context.app._mutation import (
     transactional,
     unit_of_work_for,
 )
-from people_context.domain.contacts import Contact, contact_key
+from people_context.domain.contacts import Contact, contact_key, normalize_profile_url
 from people_context.ports.audit_log import AuditLog
 from people_context.ports.clock import Clock
 from people_context.ports.repository import PersonReader, PersonWriter
@@ -61,7 +62,7 @@ class ManageContacts:
         kind: str | None = None,
         platform: str | None = None,
         query: str | None = None,
-        field: Literal["external_id", "username", "phone", "email"] | None = None,
+        field: Literal["external_id", "username", "phone", "email", "profile_url"] | None = None,
         value: str | None = None,
         limit: int = 50,
         offset: int = 0,
@@ -72,6 +73,11 @@ class ManageContacts:
             value = value.strip()
             if not value:
                 raise ValueError("value must not be blank")
+        if field == "profile_url" and value is not None:
+            value = normalize_profile_url(value)
+        if query:
+            with contextlib.suppress(ValueError):
+                query = normalize_profile_url(query)
         if offset < 0:
             raise ValueError("offset must be nonnegative")
         if not 1 <= limit <= 100:
