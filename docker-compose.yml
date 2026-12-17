@@ -1,5 +1,6 @@
 services:
   people-context:
+    container_name: mcp-people-context
     build: .
     command: ["--http", "--host", "0.0.0.0", "--port", "80", "--allowed-host", "people-context"]
     restart: unless-stopped
@@ -7,7 +8,8 @@ services:
     volumes:
       - people-context-data:/data
     networks:
-      - private
+      private:
+        aliases: [people-context]
     healthcheck:
       test:
         - CMD
