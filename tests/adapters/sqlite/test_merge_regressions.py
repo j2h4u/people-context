@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 
+import pytest
+
 from people_context.adapters.sqlite import (
     SqliteAuditLog,
     SqliteChangelog,
@@ -17,10 +19,53 @@ from people_context.adapters.sqlite import (
 from people_context.app.people.merge import MergePeople
 from people_context.app.people.remember import RememberPerson, RememberPersonInput
 from people_context.app.relationships.commands import SetRelationship, SetRelationshipInput
+from people_context.domain.contacts import Contact
 from people_context.domain.organization import Organization
 from people_context.domain.person import Person
 
 _NOW = datetime(2026, 3, 4, 5, 6, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_merge_contacts_persist_and_roll_back(fail: bool) -> None:
+    conn = open_db(":memory:")
+    people, audit, clock, _ = _people_fixture(conn)
+    contacts = [
+        [Contact(kind="account", platform="telegram", external_id="111"), Contact(kind="phone", phone="+111")],
+        [Contact(kind="account", platform="telegram", external_id="222"), Contact(kind="phone", phone="+222")],
+    ]
+    for person_id, entries in zip(("primary", "duplicate"), contacts, strict=True):
+        people.save_person(Person(id=person_id, canonical_name=person_id, contacts=entries))
+    before_audit = conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0]
+    before_changes = len(SqliteChangelog(conn).list_entries())
+
+    def checkpoint(name: str) -> None:
+        if fail and name == "before_audit":
+            raise RuntimeError("injected failure")
+
+    merge = MergePeople(people, SqliteMergeStore(conn, checkpoint), clock, audit)
+    if fail:
+        with pytest.raises(RuntimeError, match="injected failure"):
+            merge.execute("primary", "duplicate")
+        assert people.get("primary").contacts == contacts[0]
+        assert people.get("duplicate").contacts == contacts[1]
+        assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == before_audit
+        assert len(SqliteChangelog(conn).list_entries()) == before_changes
+        return
+
+    merge.execute("primary", "duplicate")
+    fresh = SqlitePeopleRepository(conn)
+    assert fresh.get("primary").contacts == contacts[0] + contacts[1]
+    assert fresh.get("duplicate").contacts == []
+    for value in ("111", "+111", "222", "+222"):
+        assert [person.id for person, _ in fresh.find_by_contact(value)] == ["primary"]
+    changes = SqliteChangelog(conn).list_entries()
+    duplicate_change = next(entry for entry in changes if entry.entity_id == "duplicate")
+    assert "contacts" in duplicate_change.changed_fields
+    assert duplicate_change.payload["contacts"] == []
+    manifest = next(entry.payload for entry in changes if entry.op_kind == "merge")
+    assert manifest["final_primary"]["contacts"] == [c.model_dump(mode="json") for c in contacts[0] + contacts[1]]
+    assert manifest["duplicate_tombstone"]["contacts"] == []
 
 
 class _Clock:
