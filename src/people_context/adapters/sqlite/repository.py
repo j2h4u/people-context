@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import json
 import math
-import re
 import sqlite3
 from datetime import date, datetime
 
 from people_context.adapters.sqlite.contacts import load_contacts, save_contacts
 from people_context.adapters.sqlite.record_store import tenure_period
 from people_context.adapters.sqlite.unit_of_work import SqliteUnitOfWork
-from people_context.domain.contacts import normalize_profile_url
+from people_context.domain.contacts import normalize_profile_url, phone_lookup_values
 from people_context.domain.person import Alias, AliasKind, Person
 from people_context.domain.shared import Sensitivity, normalize_name
 from people_context.ports.repository import (
@@ -293,7 +292,7 @@ class SqlitePeopleRepository:
         value = query.strip()
         if not value:
             return []
-        phone = re.sub(r"[\s().-]", "", value)
+        phone = phone_lookup_values(value)
         try:
             profile_url = normalize_profile_url(value)
         except ValueError:
@@ -301,10 +300,10 @@ class SqlitePeopleRepository:
         rows = self._conn.execute(
             "SELECT c.person_id, c.external_id, c.username, c.phone, c.email, c.profile_url "
             "FROM person_contacts c JOIN persons p ON p.id = c.person_id "
-            "WHERE p.deleted_at IS NULL AND (c.external_id = ? OR c.phone = ? "
+            "WHERE p.deleted_at IS NULL AND (c.external_id = ? OR c.phone IN (?, ?) "
             "OR c.username_normalized = ? OR c.email_normalized = ? OR c.profile_url = ?) "
             "ORDER BY p.canonical_name, p.id, c.position",
-            (value, phone, value.lstrip("@").casefold(), value.casefold(), profile_url),
+            (value, *phone, value.lstrip("@").casefold(), value.casefold(), profile_url),
         ).fetchall()
         matches: dict[str, str] = {}
         for row in rows:
@@ -315,7 +314,7 @@ class SqlitePeopleRepository:
                     stored = stored.lstrip("@").casefold()
                 elif field == "email" and stored:
                     stored = stored.casefold()
-                if stored and stored == needle:
+                if stored and (stored in phone if field == "phone" else stored == needle):
                     matches.setdefault(row["person_id"], field)
                     break
         result = [(self.get(person_id), field) for person_id, field in matches.items()]

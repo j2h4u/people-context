@@ -50,6 +50,9 @@ def test_exact_filters_normalize_identifiers_and_reject_blank_values() -> None:
     assert not manage.list(field="external_id", value="abc")["results"]
     assert manage.list(field="username", value="alex")["results"]
     assert manage.list(field="phone", value="+1 (234) 56")["results"]
+    assert manage.list(field="phone", value="123456")["results"]
+    assert manage.list(person_id=person.id, field="phone", value="123456")["results"]
+    assert not manage.list(person_id=person.id, field="phone", value="++123456")["results"]
     with pytest.raises(ValueError):
         manage.list(field="email", value=" ")
     with pytest.raises(ValueError):

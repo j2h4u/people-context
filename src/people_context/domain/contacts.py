@@ -7,6 +7,21 @@ from urllib.parse import quote, unquote, unquote_plus, urlsplit, urlunsplit
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 
+def normalize_phone(value: str) -> str:
+    value = re.sub(r"[\s().-]", "", value)
+    if not re.fullmatch(r"\+?[0-9]+", value):
+        raise ValueError("invalid phone number")
+    return value
+
+
+def phone_lookup_values(value: str) -> tuple[str | None, str | None]:
+    try:
+        digits = normalize_phone(value).lstrip("+")
+    except ValueError:
+        return None, None
+    return digits, "+" + digits
+
+
 def normalize_profile_url(value: str) -> str:
     if any(c.isspace() or ord(c) < 32 or ord(c) == 127 or c == "\\" for c in value):
         raise ValueError("invalid profile URL")
@@ -86,12 +101,7 @@ class Contact(BaseModel):
     @field_validator("phone")
     @classmethod
     def normalize_phone(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        value = re.sub(r"[\s().-]", "", value)
-        if not re.fullmatch(r"\+?[0-9]+", value):
-            raise ValueError("invalid phone number")
-        return value
+        return normalize_phone(value) if value is not None else None
 
     @field_validator("email")
     @classmethod
