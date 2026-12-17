@@ -1,7 +1,6 @@
 """Manage structured contact information on a person."""
 
 import contextlib
-import re
 from typing import Literal
 
 from people_context.app._mutation import (
@@ -11,7 +10,7 @@ from people_context.app._mutation import (
     transactional,
     unit_of_work_for,
 )
-from people_context.domain.contacts import Contact, contact_key, normalize_profile_url
+from people_context.domain.contacts import Contact, contact_key, normalize_profile_url, phone_lookup_values
 from people_context.ports.audit_log import AuditLog
 from people_context.ports.clock import Clock
 from people_context.ports.repository import PersonReader, PersonWriter
@@ -122,7 +121,7 @@ def _matches(stored: str | None, field: str, value: str) -> bool:
     if field == "username":
         return stored.lstrip("@").casefold() == value.lstrip("@").casefold()
     if field == "phone":
-        return stored == re.sub(r"[\s().-]", "", value)
+        return stored in phone_lookup_values(value)
     if field == "email":
         return stored.casefold() == value.casefold()
     return stored == value
