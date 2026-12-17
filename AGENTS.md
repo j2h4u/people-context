@@ -61,3 +61,21 @@ Use concise imperative Conventional Commit subjects, matching history: `feat: ad
 ## Security & Configuration
 
 This repository stores sensitive personal data locally. Never persist raw import content or log private values. MCP HTTP defaults to loopback and is unauthenticated; an explicit trusted-network bind requires an allowed host and must not be exposed publicly. The local browser UI is loopback-only and token-guarded. Ordinary commands must not access the network—only explicit `pctx reindex --semantic` may download the pinned model.
+
+## Fork branches and local releases
+
+- Keep `main` a fast-forward mirror of `upstream/main`. Fetch upstream, check the diff, and fast-forward
+  only. Push the mirror to `origin main`. Do not merge local commits into the mirror.
+- Start independent `feat/*` and `fix/*` branches from `main` so their diffs can be offered upstream.
+  Base dependent fixes on the corresponding feature branch. Keep Docker and host changes on `deploy`.
+- Integrate tested branches into `deploy` with `git merge --no-ff`. Preserve the merge history so the next
+  upstream update can reuse it. Update `deploy` by merging the refreshed `main`, then run the release checks.
+  When upstream ships equivalent functionality, reconcile existing local data before retiring fork code.
+- Before merging upstream, compare SQLite migrations and portable formats. Local migration 016 stores contacts.
+  If upstream assigns 016 independently, reconcile both changes with a forward migration for databases already
+  at 016. Renaming the local migration alone would skip the upstream change on existing installations.
+  The fork currently writes sync v13 and merge v2. Verify the actual shapes before exchanging snapshots.
+- On `deploy`, use Python 3.12, run Ruff, mypy, pytest and `docker compose config --quiet`, then build and
+  smoke-test with disposable data. Push the verified branch to origin. Follow
+  `/opt/docker/people-context/AGENTS.md` for local deployment. Keep the volume, verify MCP discovery and a read
+  from Hermes, and leave the checkout on `deploy`. A previous image may reject a migrated database.
