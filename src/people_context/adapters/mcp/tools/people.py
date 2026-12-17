@@ -60,7 +60,7 @@ def register(mcp: MCPServer, deps: RuntimeUseCases) -> None:
         kind: str | None = None,
         platform: str | None = None,
         query: str | None = None,
-        field: Literal["external_id", "username", "phone", "email"] | None = None,
+        field: Literal["external_id", "username", "phone", "email", "profile_url"] | None = None,
         value: str | None = None,
         limit: int = 50,
         offset: int = 0,

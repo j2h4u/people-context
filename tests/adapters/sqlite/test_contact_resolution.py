@@ -49,11 +49,27 @@ def test_unicode_username_uses_indexed_lookup(tmp_path: Path) -> None:
         assert runtime.use_cases.resolve_person.execute("@иван").candidates[0].person_id == person.id
         plan = runtime.repo._conn.execute(
             "EXPLAIN QUERY PLAN SELECT person_id FROM person_contacts "
-            "WHERE external_id = ? OR phone = ? OR username_normalized = ? OR email_normalized = ?",
-            ("x", "x", "x", "x"),
+            "WHERE external_id = ? OR phone = ? OR username_normalized = ? OR email_normalized = ? OR profile_url = ?",
+            ("x", "x", "x", "x", "x"),
         ).fetchall()
         description = " ".join(row[3] for row in plan)
-        for index in ("external_lookup", "phone", "username_lookup", "email_lookup"):
+        for index in ("external_lookup", "phone", "username_lookup", "email_lookup", "profile_url"):
             assert f"idx_person_contacts_{index}" in description
+    finally:
+        runtime.close()
+
+
+def test_profile_url_resolution(tmp_path: Path) -> None:
+    runtime = build_runtime(tmp_path / "profile.db")
+    try:
+        person = Person(canonical_name="Alice", contacts=[
+            Contact(kind="account", platform="example", profile_url="https://example.com/alice")
+        ])
+        runtime.repo.save_person(person)
+        assert runtime.repo.get(person.id).contacts == person.contacts
+        result = runtime.use_cases.resolve_person.execute("https://example.com/alice")
+        assert result.candidates[0].person_id == person.id
+        assert result.candidates[0].match_detail == "contact:profile_url"
+        assert runtime.repo.find_by_contact("not a url") == []
     finally:
         runtime.close()

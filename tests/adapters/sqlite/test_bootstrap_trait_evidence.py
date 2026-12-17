@@ -107,7 +107,7 @@ def test_export_emits_the_current_version_carrying_every_link(tmp_path: Path) ->
 
     document = origin.export()
 
-    assert document.version == SYNC_BUNDLE_VERSION == 13
+    assert document.version == SYNC_BUNDLE_VERSION == 14
     assert [(row.trait_id, row.evidence_type, row.evidence_id) for row in document.trait_evidence] == [
         (trait_id, "interaction", interaction_id),
         (trait_id, "observation", observation_id),
@@ -223,7 +223,7 @@ def test_contacts_survive_sync_restore_and_duplicates_are_rejected(tmp_path: Pat
     repository = SqlitePeopleRepository(origin.conn)
     person = repository.get(person_id)
     assert person is not None
-    person.contacts = [Contact(kind="email", email="alice@example.com")]
+    person.contacts = [Contact(kind="account", platform="example", profile_url="https://example.com/alice")]
     repository.save_person(person)
     origin.conn.commit()
     document = origin.export()

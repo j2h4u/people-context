@@ -9,8 +9,8 @@ def save_contacts(conn: sqlite3.Connection, person_id: str, contacts: list[Conta
     conn.execute("DELETE FROM person_contacts WHERE person_id = ?", (person_id,))
     conn.executemany(
         "INSERT INTO person_contacts (person_id, position, kind, platform, external_id, username, "
-        "display_name, phone, email, role, label, username_normalized, email_normalized) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "display_name, phone, email, role, label, username_normalized, email_normalized, profile_url) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             (
                 person_id,
@@ -26,6 +26,7 @@ def save_contacts(conn: sqlite3.Connection, person_id: str, contacts: list[Conta
                 contact.label,
                 contact.username.lstrip("@").casefold() if contact.username else None,
                 contact.email.casefold() if contact.email else None,
+                contact.profile_url,
             )
             for position, contact in enumerate(contacts)
         ],
@@ -34,7 +35,7 @@ def save_contacts(conn: sqlite3.Connection, person_id: str, contacts: list[Conta
 
 def load_contacts(conn: sqlite3.Connection, person_id: str) -> list[Contact]:
     rows = conn.execute(
-        "SELECT kind, platform, external_id, username, display_name, phone, email, role, label "
+        "SELECT kind, platform, external_id, username, display_name, phone, email, role, label, profile_url "
         "FROM person_contacts WHERE person_id = ? ORDER BY position",
         (person_id,),
     ).fetchall()

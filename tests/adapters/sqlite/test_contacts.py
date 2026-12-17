@@ -61,3 +61,23 @@ def test_contact_emails_include_legacy_and_structured_without_duplicates() -> No
     ]
     assert contact_emails(aliases, contacts) == ["A@example.org", "b@example.org"]
     assert contact_emails(aliases) == ["A@example.org"]
+
+
+def test_migration_preserves_legacy_contacts(tmp_path) -> None:
+    import sqlite3
+    from importlib import resources
+
+    path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(path)
+    migrations = resources.files("people_context.adapters.sqlite.migrations")
+    for entry in sorted(migrations.iterdir(), key=lambda item: item.name):
+        if entry.name.endswith(".sql") and int(entry.name[:3]) <= 16:
+            conn.executescript(entry.read_text(encoding="utf-8"))
+    conn.execute("INSERT INTO person_contacts (person_id, position, kind, email) VALUES ('old', 0, 'email', 'a@b.org')")
+    conn.execute("PRAGMA user_version = 16")
+    conn.commit()
+    conn.close()
+    conn = open_db(path)
+    row = conn.execute("SELECT email, profile_url FROM person_contacts").fetchone()
+    assert tuple(row) == ("a@b.org", None)
+    conn.close()

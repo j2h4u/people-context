@@ -76,7 +76,7 @@ def test_migration_014_reads_existing_rows_back_as_exact_days(tmp_path: Path) ->
     upgraded = open_db(path)
     try:
         stored = SqliteRecordStore(upgraded).get_record("affiliation", "a")
-        assert upgraded.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert upgraded.execute("PRAGMA user_version").fetchone()[0] == 17
     finally:
         upgraded.close()
 
