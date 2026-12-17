@@ -1,0 +1,34 @@
+services:
+  people-context:
+    build: .
+    command: ["--http", "--host", "0.0.0.0", "--port", "80", "--allowed-host", "people-context"]
+    restart: unless-stopped
+    mem_limit: 4g
+    volumes:
+      - people-context-data:/data
+    networks:
+      - private
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import urllib.error
+          import urllib.request
+          try:
+              urllib.request.urlopen("http://127.0.0.1:80/mcp", timeout=3)
+          except urllib.error.HTTPError as error:
+              assert error.code == 406
+          else:
+              raise SystemExit("Expected the MCP endpoint to reject a missing Accept header")
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+volumes:
+  people-context-data:
+networks:
+  private:
+    external: true
+    name: ${PEOPLE_CONTEXT_NETWORK:-mcp-private-noauth}

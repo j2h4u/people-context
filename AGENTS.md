@@ -60,4 +60,4 @@ Use concise imperative Conventional Commit subjects, matching history: `feat: ad
 
 ## Security & Configuration
 
-This repository stores sensitive personal data locally. Never persist raw import content or log private values. Keep MCP HTTP loopback-only and unauthenticated; the local browser UI is loopback-only and token-guarded. Remote access is out of scope. Ordinary commands must not access the network—only explicit `pctx reindex --semantic` may download the pinned model.
+This repository stores sensitive personal data locally. Never persist raw import content or log private values. MCP HTTP defaults to loopback and is unauthenticated; an explicit trusted-network bind requires an allowed host and must not be exposed publicly. The local browser UI is loopback-only and token-guarded. Ordinary commands must not access the network—only explicit `pctx reindex --semantic` may download the pinned model.

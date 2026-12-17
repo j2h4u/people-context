@@ -19,7 +19,7 @@ class _ServerSpy:
         self.run_calls.append(kwargs)
 
 
-def test_parser_defaults_to_stdio_and_rejects_non_loopback_host() -> None:
+def test_parser_defaults_to_stdio_and_rejects_unknown_host() -> None:
     args = server_module._build_parser().parse_args([])
 
     assert args.http is False
@@ -27,7 +27,7 @@ def test_parser_defaults_to_stdio_and_rejects_non_loopback_host() -> None:
     assert args.port == 8765
 
     with pytest.raises(SystemExit) as exc_info:
-        server_module._build_parser().parse_args(["--http", "--host", "0.0.0.0"])
+        server_module._build_parser().parse_args(["--http", "--host", "192.0.2.1"])
     assert exc_info.value.code == 2
 
 
@@ -114,3 +114,17 @@ def test_main_refuses_encrypted_start_without_a_key(
     assert DB_KEY_ENV in captured.err
     # The stdio transport owns STDOUT; a refusal must never write to it.
     assert captured.out == ""
+
+
+def test_network_http_requires_and_restricts_allowed_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
+    spy = _ServerSpy()
+    monkeypatch.setattr(server_module, "build_server", lambda _db, **_options: spy)
+    with pytest.raises(SystemExit):
+        server_module.main(["--http", "--host", "0.0.0.0"])
+    with pytest.raises(SystemExit):
+        server_module.main(["--http", "--host", "0.0.0.0", "--allowed-host", "*"])
+    server_module.main(["--http", "--host", "0.0.0.0", "--allowed-host", "people-context"])
+    security = spy.run_calls[0]["transport_security"]
+    assert "people-context" in security.allowed_hosts
+    assert "http://people-context" in security.allowed_origins
+    assert "*" not in security.allowed_hosts

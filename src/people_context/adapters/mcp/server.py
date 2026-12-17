@@ -1,4 +1,4 @@
-"""MCP server wiring with stdio and loopback Streamable HTTP transports.
+"""MCP server wiring with stdio and opt-in Streamable HTTP transports.
 
 This adapter is the only place the MCP SDK is imported. It resolves the database
 path, opens the SQLite store, constructs the repository/audit/clock and the app
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -153,13 +154,17 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--http",
         action="store_true",
-        help="Serve Streamable HTTP on loopback instead of stdio.",
+        help="Serve Streamable HTTP instead of stdio (loopback by default).",
     )
     parser.add_argument(
         "--host",
-        choices=("127.0.0.1",),
+        choices=("127.0.0.1", "0.0.0.0"),
         default="127.0.0.1",
-        help="HTTP bind host; only 127.0.0.1 is accepted (default: 127.0.0.1).",
+        help="HTTP bind host (default: 127.0.0.1).",
+    )
+    parser.add_argument(
+        "--allowed-host", action="append", default=[], metavar="HOST",
+        help="Additional DNS name allowed for HTTP Host and Origin headers; repeat as needed.",
     )
     parser.add_argument(
         "--port",
@@ -171,8 +176,13 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Select stdio by default or explicitly configured loopback Streamable HTTP."""
-    args = _build_parser().parse_args(argv)
+    """Select stdio by default or explicitly configured Streamable HTTP."""
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    if any(not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?", host) for host in args.allowed_host):
+        parser.error("--allowed-host must be a DNS name without a port or wildcard")
+    if args.host == "0.0.0.0" and not args.allowed_host:
+        parser.error("--host 0.0.0.0 requires at least one --allowed-host")
     try:
         server = build_server(args.db, encrypted=args.encrypted, tool_set=ToolSet(args.tools))
     except (
@@ -193,10 +203,11 @@ def main(argv: list[str] | None = None) -> None:
         server.run()
         return
 
+    extra_hosts = [value for host in args.allowed_host for value in (host, f"{host}:{args.port}")]
     transport_security = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
-        allowed_hosts=["127.0.0.1:*", "localhost:*"],
-        allowed_origins=["http://127.0.0.1:*", "http://localhost:*"],
+        allowed_hosts=["127.0.0.1:*", "localhost:*", *extra_hosts],
+        allowed_origins=["http://127.0.0.1:*", "http://localhost:*", *(f"http://{host}" for host in extra_hosts)],
     )
     server.run(
         transport="streamable-http",

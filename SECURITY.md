@@ -46,7 +46,7 @@ Security reports are particularly relevant when they involve:
 - bypasses of sensitivity, purpose, or operator gates;
 - unsafe import, export, merge, forget, or sync behavior;
 - path traversal, unsafe file permissions, or vault overwrite behavior;
-- unauthenticated network exposure beyond the documented loopback boundary;
+- unauthenticated network exposure beyond the explicitly configured trusted network;
 - dependency, build, release, or package-publishing compromise; or
 - vulnerabilities in the distributed Claude Code or OpenClaw plugin surfaces.
 

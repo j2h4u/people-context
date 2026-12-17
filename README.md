@@ -233,8 +233,8 @@ encryption or opt into SQLCipher at-rest encryption (`uv sync --extra encrypted`
 
 ## Going further
 
-- **Loopback HTTP** for clients that cannot spawn stdio: `people-context-mcp --http --host 127.0.0.1 --port 8765`.
-  Unauthenticated and local-only by design; prefer stdio. See [docs/cli.md](docs/cli.md).
+- **HTTP** for clients that cannot spawn stdio: `people-context-mcp --http --host 127.0.0.1 --port 8765`. An explicit `--host 0.0.0.0 --allowed-host NAME` permits access on a trusted network. HTTP has no authentication; never expose it directly to the public internet.
+  Prefer stdio for local clients. See [docs/cli.md](docs/cli.md).
 - **Semantic search**: `uv sync --extra semantic && pctx reindex --semantic` downloads a pinned multilingual
   Model2Vec model once; server startup and search stay cache-only.
 - **Obsidian**: `pctx export-vault --output ~/PeopleVault` writes a deterministic, browsable vault, and a
