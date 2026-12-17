@@ -71,10 +71,10 @@ This repository stores sensitive personal data locally. Never persist raw import
 - Integrate tested branches into `deploy` with `git merge --no-ff`. Preserve the merge history so the next
   upstream update can reuse it. Update `deploy` by merging the refreshed `main`, then run the release checks.
   When upstream ships equivalent functionality, reconcile existing local data before retiring fork code.
-- Before merging upstream, compare SQLite migrations and portable formats. Local migration 016 stores contacts.
+- Before merging upstream, compare SQLite migrations and portable formats. Local migrations 016 and 017 store contacts and profile URLs.
   If upstream assigns 016 independently, reconcile both changes with a forward migration for databases already
   at 016. Renaming the local migration alone would skip the upstream change on existing installations.
-  The fork currently writes sync v13 and merge v2. Verify the actual shapes before exchanging snapshots.
+  The fork currently writes sync v14 and merge v3. Verify the actual shapes before exchanging snapshots.
 - On `deploy`, use Python 3.12, run Ruff, mypy, pytest and `docker compose config --quiet`, then build and
   smoke-test with disposable data. Push the verified branch to origin. Follow
   `/opt/docker/people-context/AGENTS.md` for local deployment. Keep the volume, verify MCP discovery and a read
