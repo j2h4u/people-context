@@ -108,6 +108,7 @@ from people_context.app.people import (
     SearchPeople,
     UpdateAlias,
 )
+from people_context.app.people.contacts import ManageContacts
 from people_context.app.records import (
     CompleteReminder,
     CorrectRecord,
@@ -157,6 +158,7 @@ class RuntimeUseCases:
     semantic_search: SemanticSearch
     remember_person: RememberPerson
     quick_capture: QuickCapture
+    manage_contacts: ManageContacts
     edit_person: EditPerson
     add_alias: AddAlias
     remove_alias: RemoveAlias
@@ -381,6 +383,7 @@ def build_runtime(
             MODEL_DIMENSION,
         ),
         remember_person=remember_person,
+        manage_contacts=ManageContacts(repo, repo, audit, runtime_clock),
         edit_person=EditPerson(repo, repo, audit, runtime_clock),
         add_alias=AddAlias(repo, repo, audit, runtime_clock),
         remove_alias=RemoveAlias(repo, repo, audit, runtime_clock),

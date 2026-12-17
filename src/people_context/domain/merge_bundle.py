@@ -41,7 +41,7 @@ from people_context.domain.sync_bundle import (
 )
 
 MERGE_BUNDLE_FORMAT: Final = "people-context-merge-bundle"
-MERGE_BUNDLE_VERSION: Final = 1
+MERGE_BUNDLE_VERSION: Final = 2
 MERGE_BUNDLE_FILENAME: Final = "people-context-merge-bundle.json"
 
 #: Every entity a merge carries, in dependency order: a row only names rows listed before it.
@@ -163,7 +163,7 @@ class MergeBundleDocument(StrictBundleModel):
     """One complete merge bundle."""
 
     format: Literal["people-context-merge-bundle"]
-    version: Literal[1]
+    version: Literal[2]
     dataset_id: Identifier
     created_at: UtcDatetime
     scope: Literal["all"]

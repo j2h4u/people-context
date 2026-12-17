@@ -8,7 +8,7 @@ client model gets an actionable payload instead of a protocol error.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from mcp.types import ToolAnnotations
 from pydantic import ValidationError
@@ -26,6 +26,7 @@ from people_context.app.people import (
     SelfAlreadyExistsError,
 )
 from people_context.app.semantic import SemanticSearchValidationError
+from people_context.domain.contacts import Contact
 from people_context.domain.person import NAME_IS_EMAIL
 from people_context.domain.shared import Sensitivity
 from people_context.domain.trait import TraitCategory
@@ -41,6 +42,31 @@ _WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempoten
 
 def register(mcp: MCPServer, deps: RuntimeUseCases) -> None:
     """Register the resolve/search/remember tools bound to the given use cases."""
+
+    @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True), structured_output=False)
+    @flag_refusals
+    async def manage_contacts(person_id: str, contact: Contact, remove: bool = False) -> dict[str, Any]:
+        """Add or update a contact, or remove the matching contact when remove is true."""
+        return {
+            "contacts": [
+                item.model_dump(mode="json") for item in deps.manage_contacts.execute(person_id, contact, remove)
+            ]
+        }
+
+    @mcp.tool(annotations=_READ_ONLY, structured_output=False)
+    @flag_refusals
+    async def list_contacts(
+        person_id: str | None = None,
+        kind: str | None = None,
+        platform: str | None = None,
+        query: str | None = None,
+        field: Literal["external_id", "username", "phone", "email"] | None = None,
+        value: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Find contacts by person, kind, platform, text, or exact field and value."""
+        return deps.manage_contacts.list(person_id, kind, platform, query, field, value, limit, offset)
 
     @mcp.tool(annotations=_READ_ONLY, structured_output=False)
     @flag_refusals

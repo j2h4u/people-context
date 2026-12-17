@@ -250,9 +250,9 @@ plugins do this), it advertises only the **core** tools below; the rest need `--
 
 **Full set only**, read-only: `semantic_search` · `get_relationship_graph` · `find_connection` ·
 `explain_shared_connections` · `get_stale_relationships` · `get_consolidation_context` · `find_groups` ·
-`get_group` · `list_group_memberships`
+`get_group` · `list_group_memberships` · `list_contacts`
 
-**Full set only**, write: `set_relationship` · `set_affiliation` · `record_education` · `record_fact` · `record_observation` ·
+**Full set only**, write: `manage_contacts` · `set_relationship` · `set_affiliation` · `record_education` · `record_fact` · `record_observation` ·
 `record_trait` · `record_interaction` · `merge_people` · `import_content` · `create_group` ·
 `add_group_membership` · `close_group_membership`
 

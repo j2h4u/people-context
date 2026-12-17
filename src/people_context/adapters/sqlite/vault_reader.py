@@ -100,7 +100,7 @@ class SqliteVaultReader:
                 for reminder in self._context.list_active_reminders(person.id)
             ]
             reminders.sort(key=lambda row: (row.due_at is None, row.due_at, row.text))
-            emails = contact_emails(person.aliases)
+            emails = contact_emails(person.aliases, person.contacts)
             people.append(
                 VaultPerson(
                     id=person.id,

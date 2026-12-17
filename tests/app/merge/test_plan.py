@@ -30,6 +30,7 @@ def _person(person_id: str, name: str = "Xing Lin", *handles: str, is_self: bool
         "family_name_first": False,
         "is_self": is_self,
         "summary": None,
+        "contacts": [],
         "aliases": [
             {"id": f"{person_id}-{h}", "value": h, "kind": "handle", "lang": None, "script": None} for h in handles
         ],
@@ -70,7 +71,7 @@ def _relationship(rel_id: str, subject: str, obj: str) -> dict[str, Any]:
 def _doc(*rows: Any, markers: list[MergeForgetMarker] | None = None, redirects: list[Any] | None = None) -> Any:
     return MergeBundleDocument(
         format="people-context-merge-bundle",
-        version=1,
+        version=2,
         dataset_id=PEER,
         created_at="2026-11-30T00:00:00Z",
         scope="all",

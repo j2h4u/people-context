@@ -30,6 +30,7 @@ def _person(person_id: str = "P1", name: str = "Xing Lin") -> dict[str, Any]:
         "family_name_first": False,
         "is_self": False,
         "summary": None,
+        "contacts": [],
         "aliases": [{"id": "A1", "value": "xing.lin@example.com", "kind": "handle", "lang": None, "script": None}],
         "created_at": "2026-01-01T00:00:00Z",
         "updated_at": "2026-01-01T00:00:00Z",
@@ -123,7 +124,7 @@ def test_a_row_referencing_a_person_the_bundle_does_not_carry_is_refused() -> No
 
 def test_unknown_version_and_format_are_refused() -> None:
     with pytest.raises(InvalidMergeBundleError, match="version"):
-        _parse(_document(version=2))
+        _parse(_document(version=3))
     with pytest.raises(InvalidMergeBundleError, match="format"):
         _parse(_document(format="people-context-sync-bundle"))
 

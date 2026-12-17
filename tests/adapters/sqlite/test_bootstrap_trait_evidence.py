@@ -107,7 +107,7 @@ def test_export_emits_the_current_version_carrying_every_link(tmp_path: Path) ->
 
     document = origin.export()
 
-    assert document.version == SYNC_BUNDLE_VERSION == 12
+    assert document.version == SYNC_BUNDLE_VERSION == 13
     assert [(row.trait_id, row.evidence_type, row.evidence_id) for row in document.trait_evidence] == [
         (trait_id, "interaction", interaction_id),
         (trait_id, "observation", observation_id),
@@ -213,3 +213,26 @@ def test_a_repeated_link_is_refused(tmp_path: Path) -> None:
         _parse(json.dumps(payload))
 
     assert any("duplicate trait evidence link" in detail for detail in excinfo.value.details)
+
+
+def test_contacts_survive_sync_restore_and_duplicates_are_rejected(tmp_path: Path) -> None:
+    from people_context.domain.contacts import Contact
+
+    origin = _Origin(tmp_path / "origin-contacts.db")
+    person_id = origin.person("Alice Rivera")
+    repository = SqlitePeopleRepository(origin.conn)
+    person = repository.get(person_id)
+    assert person is not None
+    person.contacts = [Contact(kind="email", email="alice@example.com")]
+    repository.save_person(person)
+    origin.conn.commit()
+    document = origin.export()
+    restored, _ = _restore(document, tmp_path / "restored-contacts.db")
+    restored_person = SqlitePeopleRepository(restored).get(person_id)
+    assert restored_person is not None
+    assert restored_person.contacts == person.contacts
+
+    payload = document.model_dump(mode="json")
+    payload["snapshot"]["people"][0]["contacts"].append(person.contacts[0].model_dump(mode="json"))
+    with pytest.raises(InvalidBundleError):
+        _parse(json.dumps(payload))

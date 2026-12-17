@@ -23,6 +23,7 @@ from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
+from people_context.domain.contacts import Contact, contact_key
 from people_context.domain.education import EducationLabel
 from people_context.domain.group import MAX_GROUP_NAME_CHARS, GroupKind, MembershipRole, TemporalBasis
 from people_context.domain.import_provenance import (
@@ -53,7 +54,7 @@ SYNC_BUNDLE_FORMAT = "people-context-sync-bundle"
 #: The only version this release emits and restores. The bundle is deliberately not additively
 #: extensible within a version — a reader that accepts a field must understand it — so new primary
 #: state, a new candidate type, or a new status value takes a new version.
-SYNC_BUNDLE_VERSION = 12
+SYNC_BUNDLE_VERSION = 13
 
 #: Upper bound on reported reasons. A hostile or badly corrupted document must not turn one
 #: refusal into an unbounded message; the count of suppressed reasons is reported instead.
@@ -189,9 +190,17 @@ class BundlePerson(StrictBundleModel):
     is_self: bool
     summary: str | None
     aliases: list[BundleAlias]
+    contacts: list[Contact]
     created_at: UtcDatetime
     updated_at: UtcDatetime
     deleted_at: UtcDatetime | None
+
+    @field_validator("contacts")
+    @classmethod
+    def _unique_contacts(cls, value: list[Contact]) -> list[Contact]:
+        if len({contact_key(contact) for contact in value}) != len(value):
+            raise ValueError("duplicate contact identity")
+        return value
 
     @field_validator("preferred_name", "given_name", "family_name")
     @classmethod
@@ -630,7 +639,7 @@ class SyncBundleDocument(StrictBundleModel):
     """
 
     format: Literal["people-context-sync-bundle"]
-    version: Literal[12]
+    version: Literal[13]
     created_at: UtcDatetime
     origin_device_id: Identifier
     watermark: BundleWatermark

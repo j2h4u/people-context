@@ -35,6 +35,7 @@ def _snapshot(**overrides: Any) -> ExportSnapshot:
                 "family_name_first": False,
                 "is_self": False,
                 "summary": None,
+                "contacts": [],
                 "aliases": [],
                 "created_at": "2026-07-01T00:00:00Z",
                 "updated_at": "2026-07-01T00:00:00Z",

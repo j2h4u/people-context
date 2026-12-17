@@ -13,6 +13,7 @@ import sqlite3
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from people_context.adapters.sqlite.contacts import save_contacts
 from people_context.domain.relationship_vocabulary import (
     SEEDED_RELATIONSHIP_SYNONYMS,
     SEEDED_RELATIONSHIP_TYPES,
@@ -320,6 +321,8 @@ class SqliteBootstrapRestorer:
                 for row in snapshot.people
             ),
         )
+        for person in snapshot.people:
+            save_contacts(self._conn, person.id, person.contacts)
         self._insert_many(
             "aliases",
             ("id", "person_id", "value", "value_normalized", "kind", "lang", "script"),

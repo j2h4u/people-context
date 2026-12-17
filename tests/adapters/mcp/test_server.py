@@ -46,6 +46,8 @@ EXPECTED_SERVER_INSTRUCTIONS = (
 
 EXPECTED_TOOLS = {
     # real
+    "manage_contacts",
+    "list_contacts",
     "resolve_person",
     "search_people",
     "semantic_search",
@@ -964,6 +966,7 @@ def test_resolve_hints_are_validated_and_real_context_payload_is_returned(tmp_pa
         "summary": "Colleague",
         "is_self": False,
         "emails": [],
+        "contacts": [],
     }
     assert [fact["id"] for fact in payload["facts"]] == ["fact-1"]
     assert payload["observations"] == []
