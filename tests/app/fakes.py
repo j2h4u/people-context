@@ -142,6 +142,29 @@ class FakePeopleRepository:
     def organization_names(self, person_ids: list[str], as_of: date) -> dict[str, list[str]]:
         return {}
 
+    def find_by_contact(self, query: str) -> list[tuple[Person, str]]:
+        import re
+
+        value = query.strip()
+        phone = re.sub(r"[\s().-]", "", value)
+        matches = []
+        for person in self.list_people():
+            for contact in person.contacts:
+                for field, stored, needle in (
+                    ("external_id", contact.external_id, value),
+                    ("username", contact.username.lstrip("@").casefold() if contact.username else None,
+                     value.lstrip("@").casefold()),
+                    ("phone", contact.phone, phone),
+                    ("email", contact.email.casefold() if contact.email else None, value.casefold()),
+                ):
+                    if stored and needle and stored == needle:
+                        matches.append((person, field))
+                        break
+                else:
+                    continue
+                break
+        return matches
+
     def find_by_normalized_name(self, normalized: str) -> list[Person]:
         matches: list[Person] = []
         for person in self._people.values():

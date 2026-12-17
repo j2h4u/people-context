@@ -16,6 +16,7 @@ from people_context.app.context.models import (
     education_context,
     relationship_context,
 )
+from people_context.domain.contacts import Contact
 from people_context.domain.fact import Fact
 from people_context.domain.interaction import Interaction
 from people_context.domain.observation import Observation
@@ -44,6 +45,7 @@ class PersonIdentity(BaseModel):
     is_self: bool
     # Additive: the email addresses among `aliases`, which are contact information rather than names.
     emails: list[str] = Field(default_factory=list)
+    contacts: list[Contact] = Field(default_factory=list)
 
 
 class TraitEvidenceLink(BaseModel):
@@ -245,7 +247,8 @@ def _identity(person: Person) -> PersonIdentity:
         aliases=[alias.value for alias in person.aliases],
         summary=person.summary,
         is_self=person.is_self,
-        emails=contact_emails(person.aliases),
+        emails=contact_emails(person.aliases, person.contacts),
+        contacts=person.contacts,
     )
 
 

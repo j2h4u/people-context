@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sqlite3
 from datetime import date, datetime
 
+from people_context.adapters.sqlite.contacts import load_contacts, save_contacts
 from people_context.adapters.sqlite.record_store import tenure_period
 from people_context.adapters.sqlite.unit_of_work import SqliteUnitOfWork
 from people_context.domain.person import Alias, AliasKind, Person
@@ -149,6 +151,7 @@ class SqlitePeopleRepository:
                 ],
             )
 
+            save_contacts(self._conn, person.id, person.contacts)
             self._refresh_search_rows(person)
 
     def _refresh_search_rows(self, person: Person) -> None:
@@ -284,6 +287,34 @@ class SqlitePeopleRepository:
             if row["name"] not in held and tenure_period(row).is_current(as_of):
                 held.append(row["name"])
         return {person_id: held for person_id, held in names.items() if held}
+
+    def find_by_contact(self, query: str) -> list[tuple[Person, str]]:
+        value = query.strip()
+        if not value:
+            return []
+        phone = re.sub(r"[\s().-]", "", value)
+        rows = self._conn.execute(
+            "SELECT c.person_id, c.external_id, c.username, c.phone, c.email "
+            "FROM person_contacts c JOIN persons p ON p.id = c.person_id "
+            "WHERE p.deleted_at IS NULL AND (c.external_id = ? OR c.phone = ? "
+            "OR c.username_normalized = ? OR c.email_normalized = ?) "
+            "ORDER BY p.canonical_name, p.id, c.position",
+            (value, phone, value.lstrip("@").casefold(), value.casefold()),
+        ).fetchall()
+        matches: dict[str, str] = {}
+        for row in rows:
+            for field, needle in (("external_id", value), ("username", value.lstrip("@").casefold()),
+                                  ("phone", phone), ("email", value.casefold())):
+                stored = row[field]
+                if field == "username" and stored:
+                    stored = stored.lstrip("@").casefold()
+                elif field == "email" and stored:
+                    stored = stored.casefold()
+                if stored and stored == needle:
+                    matches.setdefault(row["person_id"], field)
+                    break
+        result = [(self.get(person_id), field) for person_id, field in matches.items()]
+        return [(person, field) for person, field in result if person is not None]
 
     def find_by_normalized_name(self, normalized: str) -> list[Person]:
         rows = self._conn.execute(
@@ -464,6 +495,7 @@ class SqlitePeopleRepository:
             is_self=bool(row["is_self"]),
             summary=row["summary"],
             aliases=aliases,
+            contacts=load_contacts(self._conn, row["id"]),
             created_at=datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.fromisoformat(row["updated_at"]),
             deleted_at=datetime.fromisoformat(row["deleted_at"]) if row["deleted_at"] else None,

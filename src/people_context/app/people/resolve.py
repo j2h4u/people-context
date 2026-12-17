@@ -109,6 +109,10 @@ class ResolvePerson:
         best: dict[str, ResolutionCandidate] = {}
         normalized_query = normalize_name(query)
 
+        contact_people = self._reader.find_by_contact(query)
+        for person, field in contact_people:
+            self._offer(best, _candidate(person, 1.0, "exact", f"contact:{field}"))
+
         exact_people = self._reader.find_by_normalized_name(normalized_query)
         for person in exact_people:
             self._offer(best, _candidate(person, 1.0, "exact", _exact_match_detail(person, normalized_query)))
@@ -119,7 +123,10 @@ class ResolvePerson:
             strongest_search_score = max(strongest_search_score, score)
             self._offer(best, _candidate(hit.person, score, f"search:{hit.match_kind}"))
 
-        if not exact_people and len(normalized_query) >= _MIN_FUZZY_QUERY_LENGTH and strongest_search_score < 0.5:
+        if (
+            not exact_people and not contact_people
+            and len(normalized_query) >= _MIN_FUZZY_QUERY_LENGTH and strongest_search_score < 0.5
+        ):
             for person in self._reader.list_people():
                 distances = (
                     _bounded_levenshtein(normalized_query, normalize_name(name), max_distance=2)

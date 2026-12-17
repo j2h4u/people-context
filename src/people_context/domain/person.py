@@ -8,9 +8,10 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Annotated
 
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field, field_validator
 from pydantic_core import PydanticCustomError
 
+from people_context.domain.contacts import Contact, contact_key
 from people_context.domain.shared import new_id, utc_now
 
 _EMAIL_SHAPE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
@@ -52,9 +53,14 @@ def check_person_name(value: str) -> None:
         raise PydanticCustomError(NAME_IS_EMAIL, NAME_IS_EMAIL_MESSAGE)
 
 
-def contact_emails(aliases: list[Alias]) -> list[str]:
-    """Return the email addresses among a person's aliases: their contact information, not names."""
-    return [alias.value for alias in aliases if alias.kind is AliasKind.HANDLE and is_email_shaped(alias.value)]
+def contact_emails(aliases: list[Alias], contacts: list[Contact] | None = None) -> list[str]:
+    """Return contact emails and legacy handle emails, deduplicated without regard to case."""
+    emails = [alias.value for alias in aliases if alias.kind is AliasKind.HANDLE and is_email_shaped(alias.value)]
+    emails.extend(contact.email for contact in contacts or [] if contact.email is not None)
+    unique: dict[str, str] = {}
+    for email in emails:
+        unique.setdefault(email.casefold(), email)
+    return list(unique.values())
 
 
 def kind_for_name(name: str, default: AliasKind) -> AliasKind:
@@ -107,9 +113,18 @@ class Person(BaseModel):
     is_self: bool = False
     summary: str | None = None
     aliases: list[Alias] = Field(default_factory=list)
+    contacts: list[Contact] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
     deleted_at: datetime | None = None
+
+    @field_validator("contacts")
+    @classmethod
+    def unique_contacts(cls, contacts: list[Contact]) -> list[Contact]:
+        keys = [contact_key(contact) for contact in contacts]
+        if len(keys) != len(set(keys)):
+            raise ValueError("duplicate contacts")
+        return contacts
 
     @property
     def full_name(self) -> str:

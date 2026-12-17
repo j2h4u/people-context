@@ -58,6 +58,9 @@ class IndexingPeopleRepository:
     def list_people(self, include_deleted: bool = False, limit: int | None = None) -> list[Person]:
         return self._delegate.list_people(include_deleted=include_deleted, limit=limit)
 
+    def find_by_contact(self, query: str) -> list[tuple[Person, str]]:
+        return self._delegate.find_by_contact(query)
+
     def find_by_normalized_name(self, normalized: str) -> list[Person]:
         return self._delegate.find_by_normalized_name(normalized)
 

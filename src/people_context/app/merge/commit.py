@@ -9,6 +9,7 @@ from people_context.app._mutation import audit_mutation, snapshot
 from people_context.app.imports.models import CommitImportResult, ImportPipelineError
 from people_context.app.imports.sources import candidate_mapping_snapshot, source_session_snapshot
 from people_context.app.merge.writer import MergeStores, MergeWriter, VocabularyConflictError
+from people_context.domain.contacts import ContactConflictError
 from people_context.domain.import_provenance import STAGING_STATUS_PENDING
 from people_context.domain.merge_bundle import MERGE_ENTITY_TYPES
 from people_context.ports.evidence import TraitEvidenceLink
@@ -120,7 +121,10 @@ class MergeCommitter:
         if matched:
             if not self._active(matched):
                 return None
-            writer.absorb_person(matched, candidate["row"])
+            try:
+                writer.absorb_person(matched, candidate["row"])
+            except ContactConflictError:
+                return None
             writer.link(
                 "person", candidate["foreign_id"], matched, "linked", candidate["hash"], origin=candidate.get("origin")
             )
@@ -175,7 +179,10 @@ class MergeCommitter:
         translated = writer.translate(candidate["entity_type"], candidate["row"])
         if translated is None:
             return False
-        writer.update(candidate["entity_type"], candidate["local_id"], translated)
+        try:
+            writer.update(candidate["entity_type"], candidate["local_id"], translated)
+        except ContactConflictError:
+            return False
         writer.link(
             candidate["entity_type"], candidate["foreign_id"], candidate["local_id"], "linked", candidate["hash"]
         )

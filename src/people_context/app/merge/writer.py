@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from people_context.app._mutation import audit_mutation, snapshot
 from people_context.app.merge.plan import LocalState, local_state
 from people_context.app.relationships.policy import normalize_relationship
+from people_context.domain.contacts import Contact, merge_contacts
 from people_context.domain.education import Education
 from people_context.domain.fact import Fact
 from people_context.domain.group import Group, GroupMembership
@@ -220,6 +221,9 @@ class MergeWriter:
             data["is_self"] = current.is_self
             data["created_at"] = current.created_at
             data["aliases"] = _union_aliases(current.aliases, incoming)
+            data["contacts"] = merge_contacts(
+                current.contacts, [Contact.model_validate(c) for c in data.get("contacts", [])]
+            )
         if entity_type == "relationship":
             data = self._normalized_relationship(data)
         current_record = (
@@ -243,9 +247,12 @@ class MergeWriter:
         remote_name = remote_row["canonical_name"]
         if normalize_name(remote_name) not in known:
             aliases.append({"id": new_id(), "value": remote_name, "kind": "other", "lang": None, "script": None})
-        if len(aliases) == len(person.aliases):
+        contacts = merge_contacts(person.contacts, [Contact.model_validate(c) for c in remote_row.get("contacts", [])])
+        if len(aliases) == len(person.aliases) and contacts == person.contacts:
             return
-        updated = person.model_copy(update={"aliases": [Alias.model_validate(a) for a in aliases]})
+        updated = person.model_copy(
+            update={"aliases": [Alias.model_validate(a) for a in aliases], "contacts": contacts}
+        )
         updated.updated_at = self._s.clock.now()
         self._s.people.save_person(updated)
         self._audit("update", "person", updated)

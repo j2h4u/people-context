@@ -73,6 +73,8 @@ CORE_TOOLS: frozenset[str] = frozenset(
 #: graph, group, consolidation, semantic, and import-amendment workflows.
 EXTENDED_TOOLS: frozenset[str] = frozenset(
     {
+        "manage_contacts",
+        "list_contacts",
         "record_fact",
         "record_trait",
         "record_observation",

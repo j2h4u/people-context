@@ -11,6 +11,7 @@ from people_context.app._mutation import (
     transactional,
     unit_of_work_for,
 )
+from people_context.domain.contacts import ContactConflictError, merge_contacts
 from people_context.domain.person import Alias, AliasKind, Person, kind_for_name
 from people_context.domain.shared import new_id, normalize_name
 from people_context.ports.audit_log import AuditLog
@@ -80,7 +81,10 @@ class MergePeople:
         if duplicate.is_self and not primary.is_self:
             raise MergePeopleError("self_merge_direction", "the self person must be the primary merge target")
 
-        aliases_added = self._merge_identity(primary, duplicate)
+        try:
+            aliases_added = self._merge_identity(primary, duplicate)
+        except ContactConflictError as exc:
+            raise MergePeopleError("contact_conflict", str(exc)) from exc
         primary.updated_at = self._clock.now()
         transaction_id = new_id()
         store_result = self._lifecycle.merge_people(primary, duplicate.id)
@@ -134,6 +138,7 @@ class MergePeople:
 
     @staticmethod
     def _merge_identity(primary: Person, duplicate: Person) -> list[str]:
+        primary.contacts = merge_contacts(primary.contacts, duplicate.contacts)
         known = {normalize_name(name) for name in primary.all_names()}
         former_name = duplicate.canonical_name
         former = Alias(value=former_name, kind=kind_for_name(former_name, AliasKind.FORMER_NAME))

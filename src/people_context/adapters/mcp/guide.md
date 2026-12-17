@@ -10,7 +10,7 @@ few reliable patterns. Follow them instead of guessing.
 A server started with `--tools core` advertises only the everyday tools: identity,
 context and guidance, `remember` capture, aliases, correction and supersession,
 `forget`, the staged-import review gate, and reminders. Graph, group, consolidation,
-semantic search, `import_content`, `merge_people`, and the per-record `record_*`,
+semantic search, contact management (`list_contacts` and `manage_contacts`), `import_content`, `merge_people`, and the per-record `record_*`,
 `set_affiliation`, and `set_relationship` writes need the full set. If a workflow
 below names a tool you cannot see, do not imitate it with other tools: say it needs
 the server started with `--tools all`, and use `remember` for a single direct fact,
@@ -32,6 +32,25 @@ so a lone `fuzzy` candidate is a suggestion to confirm rather than an identifica
 — treat it like `ambiguous`. A matched hint appends `+hint:…` and raises the score,
 so a high score alone does not make a near-spelling into a match. Use `search_people` for broader
 browsing when the user is exploring rather than pointing at one person.
+
+## Contact details and Telegram accounts
+
+After resolving a person, use `manage_contacts` to store each contact separately. For example,
+for the same `person_id`, add two Telegram accounts with contact objects
+`{"kind": "account", "platform": "telegram", "external_id": "101", "username": "@maya_work", "label": "work"}`
+and `{"kind": "account", "platform": "telegram", "external_id": "102", "username": "@maya_personal", "label": "personal"}`.
+A channel association can carry the person's role, for example
+`{"kind": "channel", "platform": "telegram", "username": "@team_news", "role": "editor"}`.
+Pass each object as `contact` to a separate `manage_contacts` call.
+
+To find `@maya_work`, call `list_contacts` with `platform: "telegram"`,
+`field: "username"`, and `value: "@maya_work"`. To list Telegram contacts, use
+`platform: "telegram"`; add `person_id` to limit the list to one person. Exact field
+lookups also support `external_id`, `phone`, and `email` through `field` and `value`.
+Use `resolve_person(query="@maya_work")` for candidates or `get_person_context(person="101")` for a card.
+When available, supply the stable external ID on every update. Otherwise the username identifies
+the account. The role distinguishes separate associations. To change a key, add the new contact,
+verify it, then remove the old one with `remove=true`. Legacy handles remain searchable separately.
 
 ## Read context, then guidance
 

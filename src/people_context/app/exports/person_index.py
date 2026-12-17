@@ -233,6 +233,6 @@ def _entry(person: Person) -> PersonIndexEntry:
         aliases=[alias.value for alias in person.aliases],
         summary=person.summary,
         is_self=person.is_self,
-        emails=contact_emails(person.aliases),
+        emails=contact_emails(person.aliases, person.contacts),
         deleted=person.deleted_at is not None,
     )
