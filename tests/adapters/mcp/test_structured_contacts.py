@@ -6,6 +6,35 @@ from mcp.client import Client
 from people_context.adapters.mcp.server import build_server
 
 
+def test_merged_contacts_survive_a_fresh_mcp_server(tmp_path: Path) -> None:
+    async def flow() -> None:
+        db = tmp_path / "people.db"
+        async with Client(build_server(db_path=db)) as client:
+            ids = []
+            for name, external_id, phone in (("Alex", "111", "+111"), ("Al", "222", "+222")):
+                person = await client.call_tool("remember_person", {"name": name})
+                person_id = person.structured_content["person"]["id"]
+                ids.append(person_id)
+                for contact in (
+                    {"kind": "account", "platform": "telegram", "external_id": external_id},
+                    {"kind": "phone", "phone": phone},
+                ):
+                    result = await client.call_tool("manage_contacts", {"person_id": person_id, "contact": contact})
+                    assert not result.is_error
+            merged = await client.call_tool("merge_people", {"primary_id": ids[0], "duplicate_id": ids[1]})
+            assert not merged.is_error
+        async with Client(build_server(db_path=db)) as client:
+            context = await client.call_tool("get_person_context", {"person_id": ids[0]})
+            contacts = context.structured_content["identity"]["contacts"]
+            assert {c.get("external_id") for c in contacts if c.get("external_id")} == {"111", "222"}
+            assert {c.get("phone") for c in contacts if c.get("phone")} == {"+111", "+222"}
+            for query in ("111", "222", "+111", "+222"):
+                result = await client.call_tool("resolve_person", {"query": query})
+                assert result.structured_content["candidates"][0]["person_id"] == ids[0]
+
+    anyio.run(flow)
+
+
 def test_contacts_through_mcp(tmp_path: Path) -> None:
     async def flow() -> None:
         async with Client(build_server(db_path=tmp_path / "people.db")) as client:
