@@ -1293,3 +1293,6 @@ Building or repairing it sends current eligible fact and affiliation text to Neu
 The local profiles are retained. Repair recomputes the complete remote profile and leaves the previous index intact
 if embedding or publication fails. The remote rebuild currently accepts up to 512 records because vectors
 are staged in memory. Run repair after date boundaries when previously future or current records change eligibility.
+
+Install vector storage for the remote profile without Model2Vec using
+`uv sync --no-dev --extra semantic-vectors`. The existing `semantic` extra remains available for local models.

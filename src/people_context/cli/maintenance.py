@@ -327,6 +327,7 @@ def cmd_reindex(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
 def _reindex_records(
     runtime: ApplicationRuntime, provider: EmbeddingProvider | None, *, profile: str = "records-local"
 ) -> int:
+    reader: SqliteRecordProjectionReader
     if profile == "records-neuraldeep":
         from people_context.adapters.sqlite.semantic_records import SqliteCurrentRecordProjectionReader
 
@@ -351,6 +352,7 @@ def _reindex_records(
     if len(documents) * dimension * 32 > 16 * 1024 * 1024:
         print("Semantic rebuild exceeds the vector staging limit (512 records for NeuralDeep).", file=sys.stderr)
         return 1
+    index = SqliteProfileIndex(runtime.conn, profile)
     if provider is None:
         from people_context.adapters.neuraldeep_settings import create_records_provider
 
@@ -359,7 +361,7 @@ def _reindex_records(
     batch_size = max(len(documents), 1) if profile == "records-neuraldeep" else 64
     for start in range(0, len(documents), batch_size):
         vectors.extend(provider.embed([document.text for document in documents[start : start + batch_size]]))
-    SqliteProfileIndex(runtime.conn, profile).publish(
+    index.publish(
         documents,
         vectors,
         SemanticIndexMetadata(provider.model_id, provider.dimension),

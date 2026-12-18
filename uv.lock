@@ -1005,6 +1005,9 @@ semantic = [
     { name = "model2vec" },
     { name = "sqlite-vec" },
 ]
+semantic-vectors = [
+    { name = "sqlite-vec" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -1025,11 +1028,12 @@ requires-dist = [
     { name = "python-ulid", specifier = ">=2.2" },
     { name = "sqlcipher3-binary", marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'encrypted'", specifier = ">=0.6.0,<0.7" },
     { name = "sqlite-vec", marker = "extra == 'semantic'", specifier = ">=0.1.9,<0.2" },
+    { name = "sqlite-vec", marker = "extra == 'semantic-vectors'", specifier = ">=0.1.9,<0.2" },
     { name = "starlette", specifier = ">=1,<2" },
     { name = "tzdata", specifier = ">=2024.1" },
     { name = "uvicorn", specifier = ">=0.31.1" },
 ]
-provides-extras = ["semantic", "encrypted"]
+provides-extras = ["semantic-vectors", "semantic", "encrypted"]
 
 [package.metadata.requires-dev]
 dev = [

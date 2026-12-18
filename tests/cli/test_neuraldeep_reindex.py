@@ -79,3 +79,20 @@ def test_failed_remote_rebuild_keeps_published_profile(tmp_path, monkeypatch):
         )
     finally:
         conn.close()
+
+
+def test_missing_vector_extension_refuses_before_provider(tmp_path, monkeypatch):
+    from people_context.cli import maintenance
+
+    db = tmp_path / "people.db"
+    open_db(db).close()
+    monkeypatch.setenv("PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS", "1")
+    calls = []
+    monkeypatch.setattr(neuraldeep_settings, "create_records_provider", lambda: calls.append(1))
+
+    def fail_index(*args):
+        raise RuntimeError("sqlite-vec missing")
+
+    monkeypatch.setattr(maintenance, "SqliteProfileIndex", fail_index)
+    assert main(["--db", str(db), "reindex", "--semantic", "--profile", "records-neuraldeep"]) == 1
+    assert calls == []

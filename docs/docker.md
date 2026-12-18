@@ -18,7 +18,7 @@ deployment. See the [README quick start](../README.md#quick-start).
 - The container runs as an unprivileged user (`uid 10001`), never `root`.
 - The default entrypoint is the **stdio** MCP server. Loopback HTTP stays opt-in through arguments and is never the
   container default.
-- Runtime makes no outbound network request. As everywhere else, only the explicit
+- With remote processing disabled, runtime makes no outbound network request. As everywhere else, the explicit
   `pctx reindex --semantic` command may download the pinned model, and the semantic extra is not
   installed in this image. An explicitly enabled `records-neuraldeep` reindex or repair sends eligible
   record text to NeuralDeep; ordinary server startup and writes do not.
@@ -134,3 +134,6 @@ publishes it:
 This is deliberately a manual, one-time step rather than an automated one: automating it would require a
 longer-lived, higher-scope token than the workflow-scoped `GITHUB_TOKEN`, which this project intentionally avoids.
 After the package is public, later releases publish new tags without any further visibility change.
+
+For a host installation using the remote profile without Model2Vec, run
+`uv sync --no-dev --extra semantic-vectors`. The standard Docker image does not include this extra.
