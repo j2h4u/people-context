@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import date
 
 from people_context.app.semantic.record_projection import RecordProjection, project_affiliation, project_fact
+from people_context.domain.person import is_email_shaped
 from people_context.domain.tenure import TenurePeriod
 
 
@@ -62,8 +64,22 @@ class SqliteCurrentRecordProjectionReader(SqliteRecordProjectionReader):
         today = date.today()
         return [
             record for record in super().list_records(entity_id)
-            if TenurePeriod.from_partial(
+            if (record.kind != "fact" or not _contact_fact(record.text))
+            and TenurePeriod.from_partial(
                 record.valid_from[:10] if record.valid_from else None,
                 record.valid_to[:10] if record.valid_to else None,
             ).is_current(today)
         ]
+
+
+def _contact_fact(text: str) -> bool:
+    predicate, _, value = text.partition(": ")
+    value = value.strip()
+    if predicate.strip().casefold() in {
+        "email", "e-mail", "phone", "telephone", "mobile", "website", "url", "contact",
+        "электронная почта", "почта", "телефон", "мобильный", "сайт",
+    }:
+        return True
+    if is_email_shaped(value) or re.fullmatch(r"https?://\S+", value, re.IGNORECASE):
+        return True
+    return bool(re.fullmatch(r"[+\d(). -]+", value) and sum(c.isdigit() for c in value) >= 7)

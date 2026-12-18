@@ -123,3 +123,27 @@ def test_remote_profile_invalidation_enqueues_changed_record() -> None:
         conn.execute("UPDATE facts SET value = 'guide' WHERE id = 'f'")
     assert index.pending(32) == [("fact", "f")]
     assert index.is_dirty()
+
+
+def test_remote_projection_excludes_contact_facts_but_local_keeps_them() -> None:
+    from people_context.adapters.sqlite.semantic_records import SqliteCurrentRecordProjectionReader
+
+    conn = open_db(":memory:")
+    with conn:
+        conn.execute(
+            "INSERT INTO persons (id, canonical_name, canonical_name_normalized, created_at, updated_at) "
+            "VALUES ('p', 'Name', 'name', '2026', '2026')"
+        )
+        for record_id, predicate, value in [
+            ("email", "address", "person@example.com"),
+            ("phone", "phone", "+7 777 123 45 67"),
+            ("site", "profile", "https://example.com/person"),
+            ("ordinary", "profession", "teacher"),
+        ]:
+            conn.execute(
+                "INSERT INTO facts (id, person_id, predicate, value, recorded_at, sensitivity, provenance_source) "
+                "VALUES (?, 'p', ?, ?, '2026', 'personal', 'test')",
+                (record_id, predicate, value),
+            )
+    assert {r.entity_id for r in SqliteCurrentRecordProjectionReader(conn).list_records()} == {"ordinary"}
+    assert len(SqliteRecordProjectionReader(conn).list_records()) == 4
