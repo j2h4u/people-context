@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -79,6 +80,7 @@ class SemanticSearch:
         index_factory: Callable[[], VectorIndex],
         current_model_id: str,
         current_dimension: int,
+        snapshot: Callable[[], AbstractContextManager[object]] = nullcontext,
     ) -> None:
         self._metadata = metadata
         self._entities = entities
@@ -86,6 +88,7 @@ class SemanticSearch:
         self._index_factory = index_factory
         self._current_model_id = current_model_id
         self._current_dimension = current_dimension
+        self._snapshot = snapshot
 
     async def execute_async(self, query: str, kinds: list[str] | None = None, limit: int = 10) -> SemanticSearchResult:
         selected = kinds if kinds is not None else ["person", "interaction"]
@@ -103,7 +106,8 @@ class SemanticSearch:
             vector = await asyncio.to_thread(lambda: self._provider_factory().embed([query.strip()])[0])
         except Exception as exc:  # noqa: BLE001 - optional model failure is a result state
             return SemanticSearchNotAvailable(reason=str(exc) or exc.__class__.__name__)
-        return self.execute(query, kinds, limit, vector=vector)
+        with self._snapshot():
+            return self.execute(query, kinds, limit, vector=vector)
 
     def execute(
         self,

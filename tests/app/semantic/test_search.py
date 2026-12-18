@@ -131,3 +131,44 @@ def test_search_validation(query: str, kinds: list[str] | None, limit: int, code
         use_case.execute(query, kinds=kinds, limit=limit)
 
     assert exc_info.value.code == code
+
+
+def test_async_missing_metadata_does_not_recheck_and_embed() -> None:
+    import asyncio
+
+    class ChangingMetadata:
+        calls = 0
+
+        def get_metadata(self) -> SemanticIndexMetadata | None:
+            self.calls += 1
+            return None if self.calls == 1 else SemanticIndexMetadata(_MODEL_ID, 3)
+
+    metadata = ChangingMetadata()
+    provider = FakeEmbeddingProvider(_MODEL_ID, 3)
+    search = SemanticSearch(metadata, FakeSemanticEntityReader(), lambda: provider, FakeVectorIndex, _MODEL_ID, 3)
+    result = asyncio.run(search.execute_async("guide"))
+    assert result.status == "not_available"
+    assert metadata.calls == 1
+    assert provider.calls == []
+
+
+def test_async_rechecks_metadata_after_embedding_before_search() -> None:
+    import asyncio
+    from contextlib import contextmanager
+
+    metadata = FakeSemanticMetadataReader(SemanticIndexMetadata(_MODEL_ID, 3))
+    provider = FakeEmbeddingProvider(_MODEL_ID, 3)
+    snapshots: list[str] = []
+
+    @contextmanager
+    def snapshot():
+        snapshots.append("entered")
+        metadata.metadata = SemanticIndexMetadata("new/model", 3)
+        yield
+
+    search = SemanticSearch(
+        metadata, FakeSemanticEntityReader(), lambda: provider, FakeVectorIndex, _MODEL_ID, 3, snapshot
+    )
+    result = asyncio.run(search.execute_async("guide"))
+    assert result.status == "model_mismatch"
+    assert snapshots == ["entered"]

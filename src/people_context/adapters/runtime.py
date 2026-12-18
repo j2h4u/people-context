@@ -59,6 +59,7 @@ from people_context.adapters.sqlite.source_store import SqliteImportSourceStore
 from people_context.adapters.sqlite.stats_reader import SqliteStatsReader
 from people_context.adapters.sqlite.timeline_reader import SqlitePersonTimelineReader
 from people_context.adapters.sqlite.trait_evidence import SqliteTraitEvidenceStore
+from people_context.adapters.sqlite.unit_of_work import SqliteUnitOfWork
 from people_context.adapters.sqlite.vault_reader import SqliteVaultReader
 from people_context.app.capture import QuickCapture
 from people_context.app.context import (
@@ -383,6 +384,7 @@ def build_runtime(
             lambda: open_sqlite_vector_index(conn),
             MODEL_ID,
             MODEL_DIMENSION,
+            lambda: SqliteUnitOfWork(conn),
         ),
         record_search=lambda: RecordSearch(
             _open_record_profile(conn),
