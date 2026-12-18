@@ -55,8 +55,8 @@ browser batch review, and M30.3 browser inline edit.
 | `watch [--interval S] [--from-start]` | Follow the local changelog as JSON lines until interrupted. |
 | `reindex` | Rebuild the active-person FTS index. |
 | `reindex --semantic` | Explicitly obtain the pinned model and atomically rebuild semantic vectors. |
-| `reindex --semantic --profile records-local` | Build the local fact and affiliation search profile. |
-| `reindex --semantic --profile records-neuraldeep` | Explicitly build the remote profile from current facts and affiliations. |
+| `reindex --semantic --profile records-local` | Build the local records search profile. |
+| `reindex --semantic --profile records-neuraldeep` | Explicitly build the remote records search profile. |
 | `reindex --repair-semantic-profile records-neuraldeep` | Recompute only the remote profile, replacing it atomically. |
 | `reindex --list-semantic-profiles` | List profile build and remote enablement state. |
 | `reindex --rollback-semantic-profiles` | Remove derived profile tables and restore the previous schema version for an older release. |
@@ -1290,10 +1290,18 @@ the everyday tools instead of all of them (`--tools all`, the default), cutting 
 every model request; see [mcp-interface.md](mcp-interface.md#tool-sets).
 
 The NeuralDeep profile requires `PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS=1` and `NEURALDEEP_PRIMARY_KEY`.
-Building or repairing it sends current eligible fact and affiliation text to NeuralDeep; normal writes do not.
+Building or repairing it sends eligible record text to NeuralDeep; normal writes do not. Local and remote
+record profiles use the same projection: active people’s summaries, visible facts, affiliations, education,
+memberships, interactions, relationships, traits (including their evidence notes), and observations. Past and
+future records are eligible. Contact facts are excluded. Dates and record identifiers are not sent as structured
+fields, though free text itself can contain personal data. Search results include the matching record and its
+period; expired records are marked historical.
+
 The local profiles are retained. Repair recomputes the complete remote profile and leaves the previous index intact
-if embedding or publication fails. The remote rebuild currently accepts up to 512 records because vectors
-are staged in memory. Run repair after date boundaries when previously future or current records change eligibility.
+if embedding or publication fails. Remote search does not repair the index; rebuild it explicitly after changes.
+Packed vectors use a 16 MiB staging budget with per-vector and batch overhead, allowing at most 3,940 vectors
+at the current 1,024 dimensions; the separate 16 MiB input-text limit can be reached sooner. Older record
+profiles must be rebuilt for the current projection.
 
 Install vector storage for the remote profile without Model2Vec using
 `uv sync --no-dev --extra semantic-vectors`. The existing `semantic` extra remains available for local models.

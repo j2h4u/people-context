@@ -21,7 +21,9 @@ deployment. See the [README quick start](../README.md#quick-start).
 - With remote processing disabled, runtime makes no outbound network request. As everywhere else, the explicit
   `pctx reindex --semantic` command may download the pinned model, and the semantic extra is not
   installed in this image. An explicitly enabled `records-neuraldeep` reindex or repair sends eligible
-  record text to NeuralDeep; ordinary server startup and writes do not.
+  record text to NeuralDeep; an explicitly selected remote search sends its query after locally removing
+  recognized name words. Other personal text can remain. Ordinary server startup and writes do not send data.
+  Both record profiles use the same eligible text, including past and future records; remote repair is explicit.
 
 ## Supported architecture
 

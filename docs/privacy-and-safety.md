@@ -8,12 +8,12 @@ for, and what its threat model does and does not cover.
 
 The entire dataset lives in a single SQLite file the user owns and controls (see
 [docs/data-model.md](data-model.md) and [docs/cli.md](cli.md) for its exact location and how to inspect it
-directly). The server does not phone home, sync, or have remote accounts. Stdio serving, loopback HTTP
-serving, ordinary CLI commands, and `semantic_search` make no outbound requests. The sole in-project network
-path is explicit: `pctx reindex --semantic` may download the pinned multilingual model after
-printing its identity, URL, approximately 512 MB size, and cache directory. Search uses
-`local_files_only=True`; missing cache state returns `not_available` instead of downloading. This preserves
-the no-surprise-network rule while keeping semantic retrieval optional.
+directly). Ordinary use is local: server startup, writes, and local search make no outbound requests.
+Explicit `pctx reindex --semantic` may download the pinned multilingual model after printing its identity,
+URL, approximately 512 MB size, and cache directory. Local search uses `local_files_only=True` and returns
+`not_available` when the cache is missing. The separately enabled NeuralDeep records profile sends eligible
+record text during explicit rebuild and sends the query during an explicitly selected remote search. Known
+person-name words are removed from the query locally, but other personal text can remain.
 
 M6 implements local durable change capture only. It adds one installation device row, persisted HLC state, and
 a plaintext replay changelog inside the same SQLite file. It adds no network path, account, pairing, relay, peer
@@ -669,9 +669,14 @@ physical deletion from an unreachable device or third-party backup.
   value or undeclared field name coming back. This defends against a hostile web page in another tab — DNS rebinding and cross-site requests —
   not against another local process running as the same user, which the loopback MCP transport does not
   defend against either.
-- **Semantic vectors are sensitivity-filtered derived data.** Only active people and public/personal
-  interaction summaries are indexed. Search rechecks primary rows during hydration, so a stale vector for a
-  deleted person or newly sensitive interaction is not returned. Reindex remains the repair path.
+- **Semantic vectors are sensitivity-filtered derived data.** The legacy index covers active people and
+  public/personal interaction summaries. Both record profiles use the same projection of active people’s
+  summaries and eligible facts, affiliations, education, memberships, interactions, relationships, traits
+  (including evidence notes), and observations. Public/personal sensitivity applies where available; contact
+  facts are excluded. Past and future records remain eligible. Dates and IDs are not sent as structured embedding
+  fields, but free text can itself contain identifying or sensitive information. Search rechecks source visibility,
+  ownership and fingerprints before ranking, and returns the matching record and period. Remote changes require
+  an explicit rebuild; remote search does not repair its index.
 - **The database file is plaintext SQLite.** Anyone with filesystem read access to the `.db` file (and its
   `-wal`/`-shm` companions while the server is running) can read its contents directly — there is no
   application-level encryption in v1. This is a deliberate trade-off for a plain, user-inspectable,
