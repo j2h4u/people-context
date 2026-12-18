@@ -1038,6 +1038,12 @@ def test_remote_records_mcp_is_gated_and_removes_names(tmp_path: Path, monkeypat
     from people_context.adapters.sqlite.semantic import SqliteProfileIndex
     from people_context.adapters.sqlite.semantic_records import SqliteCurrentRecordProjectionReader
 
+    class InitialDate(date):
+        @classmethod
+        def today(cls) -> date:
+            return cls(2026, 1, 1)
+
+    monkeypatch.setattr(semantic_records, "date", InitialDate)
     path = tmp_path / "remote-records.db"
     conn = open_db(path)
     SqlitePeopleRepository(conn).save_person(Person(id="p", canonical_name="Tatiana"))
@@ -1122,7 +1128,7 @@ def test_remote_records_mcp_is_gated_and_removes_names(tmp_path: Path, monkeypat
 
     monkeypatch.setattr(semantic_records, "date", FutureDate)
     assert _run(server, flow)["incomplete"] is True
-    monkeypatch.setattr(semantic_records, "date", date)
+    monkeypatch.setattr(semantic_records, "date", InitialDate)
     slow = True
 
     async def concurrent(client: Client) -> Any:
