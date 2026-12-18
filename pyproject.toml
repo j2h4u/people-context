@@ -22,6 +22,7 @@ classifiers = [
 # `pctx browse` imports them directly, not added.
 dependencies = [
     "mcp>=2,<3",
+    "httpx2>=2.5,<3",
     "pydantic>=2.7",
     "python-ulid>=2.2",
     "starlette>=1,<2",
