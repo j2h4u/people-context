@@ -149,9 +149,13 @@ def register(mcp: MCPServer, deps: RuntimeUseCases) -> None:
                 return {"error": "invalid_kinds", "message": "kinds are not used in records mode"}
             try:
                 if mode != "records":
-                    return (await deps.semantic_search.execute_async(query, kinds=kinds, limit=limit)).model_dump(
+                    result = (await deps.semantic_search.execute_async(query, kinds=kinds, limit=limit)).model_dump(
                         mode="json"
                     )
+                    if profile == "legacy" and result["status"] == "not_available":
+                        reason = "not_built" if "metadata is missing" in result["reason"] else "model_unavailable"
+                        return {"status": "not_available", "reason_code": reason}
+                    return result
                 try:
                     search = deps.record_search()
                 except LookupError:

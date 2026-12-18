@@ -91,12 +91,14 @@ class SemanticSearch:
         selected = kinds if kinds is not None else ["person", "interaction"]
         self._validate(query, selected, limit)
         metadata = self._metadata.get_metadata()
-        if (
-            metadata is None
-            or metadata.model_id != self._current_model_id
-            or metadata.dimension != self._current_dimension
-        ):
-            return self.execute(query, kinds, limit)
+        if metadata is None:
+            return SemanticSearchNotAvailable(reason="semantic index metadata is missing; run semantic reindex")
+        if metadata.model_id != self._current_model_id or metadata.dimension != self._current_dimension:
+            return SemanticSearchModelMismatch(
+                reason="stored semantic vectors do not match the configured embedding model",
+                stored_model_id=metadata.model_id,
+                current_model_id=self._current_model_id,
+            )
         try:
             vector = await asyncio.to_thread(lambda: self._provider_factory().embed([query.strip()])[0])
         except Exception as exc:  # noqa: BLE001 - optional model failure is a result state
