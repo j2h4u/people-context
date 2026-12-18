@@ -981,3 +981,184 @@ def test_build_server_logs_to_stderr_not_stdout(tmp_path: Path, capsys: Any) -> 
     assert captured.out == ""
     # The resolved DB path is logged to stderr at startup.
     assert str(db_path) in captured.err
+
+
+@_needs_sqlite_extensions
+def test_semantic_records_mcp_and_query_limit(tmp_path: Path, monkeypatch: Any) -> None:
+    from people_context.adapters.mcp.tools import people as people_tools
+    from people_context.adapters.sqlite.semantic import SqliteProfileIndex
+    from people_context.adapters.sqlite.semantic_records import SqliteRecordProjectionReader
+
+    class Provider:
+        def embed(self, texts: list[str]) -> list[list[float]]:
+            return [[1.0, *([0.0] * 255)] for _ in texts]
+
+    path = tmp_path / "records.db"
+    conn = open_db(path)
+    repo = SqlitePeopleRepository(conn)
+    repo.save_person(Person(id="p", canonical_name="Tatiana"))
+    with conn:
+        conn.execute(
+            "INSERT INTO facts (id, person_id, predicate, value, recorded_at, sensitivity, provenance_source) "
+            "VALUES ('f', 'p', 'occupation', 'guide', '2026', 'personal', 'test')"
+        )
+    reader = SqliteRecordProjectionReader(conn)
+    records = reader.list_records()
+    docs = [SemanticDocument(r.kind, r.entity_id, r.text) for r in records]
+    mapping = {(r.kind, r.entity_id): (r.person_id, r.fingerprint) for r in records}
+    SqliteProfileIndex(conn, "records-local").publish(
+        docs,
+        [[1.0, *([0.0] * 255)]],
+        SemanticIndexMetadata(MODEL_ID, 256),
+        "records-v1",
+        lambda: docs,
+        mapping,
+        lambda: mapping,
+    )
+    conn.close()
+    monkeypatch.setattr(people_tools, "create_local_embedding_provider", Provider)
+    server = build_server(db_path=path)
+
+    async def flow(client: Client) -> Any:
+        result = await client.call_tool("semantic_search", {"query": "guide", "mode": "records"})
+        oversized = await client.call_tool("semantic_search", {"query": "x" * 8193, "mode": "records"})
+        return result.structured_content, oversized.structured_content
+
+    result, oversized = _run(server, flow)
+    assert result["results"][0]["best_record"]["id"] == "f"
+    assert result["candidates"] is True
+    assert oversized["error"] == "query_too_large"
+
+
+@_needs_sqlite_extensions
+def test_remote_records_mcp_is_gated_and_removes_names(tmp_path: Path, monkeypatch: Any) -> None:
+    import asyncio
+    import threading
+    from datetime import date
+
+    from people_context.adapters import neuraldeep_settings
+    from people_context.adapters.sqlite import semantic_records
+    from people_context.adapters.sqlite.semantic import SqliteProfileIndex
+    from people_context.adapters.sqlite.semantic_records import SqliteCurrentRecordProjectionReader
+
+    class InitialDate(date):
+        @classmethod
+        def today(cls) -> date:
+            return cls(2026, 1, 1)
+
+    monkeypatch.setattr(semantic_records, "date", InitialDate)
+    path = tmp_path / "remote-records.db"
+    conn = open_db(path)
+    SqlitePeopleRepository(conn).save_person(Person(id="p", canonical_name="Tatiana"))
+    SqlitePeopleRepository(conn).save_person(Person(id="p2", canonical_name="Tatiana Example"))
+    with conn:
+        conn.execute("UPDATE persons SET preferred_name = 'Tanya' WHERE id = 'p'")
+        conn.execute(
+            "INSERT INTO facts (id, person_id, predicate, value, recorded_at, sensitivity, provenance_source) "
+            "VALUES ('f', 'p', 'occupation', 'guide', '2026', 'personal', 'test')"
+        )
+        conn.execute(
+            "INSERT INTO facts (id, person_id, predicate, value, recorded_at, valid_from, "
+            "sensitivity, provenance_source) "
+            "VALUES ('future', 'p', 'role', 'future job', '2026', '2099-01-01', 'personal', 'test')"
+        )
+    reader = SqliteCurrentRecordProjectionReader(conn)
+    records = reader.list_records()
+    docs = [SemanticDocument(r.kind, r.entity_id, r.text) for r in records]
+    mapping = {(r.kind, r.entity_id): (r.person_id, r.fingerprint) for r in records}
+    SqliteProfileIndex(conn, "records-neuraldeep").publish(
+        docs,
+        [[1.0, *([0.0] * 1023)]],
+        SemanticIndexMetadata("neuraldeep/e5-large:1024:passage:query", 1024),
+        "records-current-v1",
+        lambda: docs,
+        mapping,
+        lambda: mapping,
+    )
+    conn.close()
+    queries: list[str] = []
+    hide = False
+    change_projection = False
+    slow = False
+    started = threading.Event()
+    release = threading.Event()
+
+    class Provider:
+        def embed_query(self, query: str) -> list[float]:
+            queries.append(query)
+            if slow:
+                started.set()
+                if not release.wait(5):
+                    raise RuntimeError("test timeout")
+            if change_projection:
+                writer = open_db(path)
+                with writer:
+                    writer.execute(
+                        "UPDATE semantic_profiles SET projection = 'other' WHERE profile = 'records-neuraldeep'"
+                    )
+                writer.close()
+            if hide:
+                writer = open_db(path)
+                with writer:
+                    writer.execute("UPDATE facts SET sensitivity = 'sensitive' WHERE id = 'f'")
+                writer.close()
+            return [1.0, *([0.0] * 1023)]
+
+    monkeypatch.setattr(neuraldeep_settings, "create_records_provider", Provider)
+    monkeypatch.delenv("PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS", raising=False)
+    server = build_server(db_path=path)
+
+    async def flow(client: Client) -> Any:
+        return (
+            await client.call_tool("semantic_search", {"query": "Tatiana Tanya guide", "profile": "records-neuraldeep"})
+        ).structured_content
+
+    assert _run(server, flow)["reason_code"] == "disabled"
+    assert queries == []
+    monkeypatch.setenv("PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS", "1")
+    empty_server = build_server(db_path=tmp_path / "empty.db")
+    assert _run(empty_server, flow)["reason_code"] == "not_built"
+    assert queries == []
+    result = _run(server, flow)
+    assert queries == ["guide"]
+    assert result["remote"] is True
+    assert result["results"][0]["person_id"] == "p"
+
+    class FutureDate(date):
+        @classmethod
+        def today(cls) -> date:
+            return cls(2100, 1, 1)
+
+    monkeypatch.setattr(semantic_records, "date", FutureDate)
+    assert _run(server, flow)["incomplete"] is True
+    monkeypatch.setattr(semantic_records, "date", InitialDate)
+    slow = True
+
+    async def concurrent(client: Client) -> Any:
+        search = asyncio.create_task(flow(client))
+        assert await asyncio.to_thread(started.wait, 3)
+        try:
+            read = await asyncio.wait_for(client.call_tool("search_people", {"query": "Tatiana"}), 2)
+            assert read.structured_content["results"]
+        finally:
+            release.set()
+        return await search
+
+    assert _run(server, concurrent)["status"] == "ok"
+    slow = False
+    change_projection = True
+    assert _run(server, flow)["reason_code"] == "profile_changed"
+    change_projection = False
+    before = len(queries)
+    assert _run(server, flow)["reason_code"] == "projection_mismatch"
+    assert len(queries) == before
+    writer = open_db(path)
+    with writer:
+        writer.execute(
+            "UPDATE semantic_profiles SET projection = 'records-current-v1' WHERE profile = 'records-neuraldeep'"
+        )
+    writer.close()
+    hide = True
+    result = _run(server, flow)
+    assert result["results"] == []
+    assert result["incomplete"] is True

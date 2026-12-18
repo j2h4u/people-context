@@ -409,6 +409,18 @@ def _configure_and_migrate(conn: sqlite3.Connection, *, is_memory: bool) -> None
     # failing immediately with "database is locked".
     conn.execute("PRAGMA busy_timeout=5000")
     _run_migrations(conn)
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND sql LIKE '%USING vec0(%' LIMIT 1"
+    ).fetchone():
+        from people_context.adapters.sqlite.semantic import _load_sqlite_vec
+
+        _load_sqlite_vec(conn)
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'semantic_vectors'"
+        ).fetchone():
+            from people_context.adapters.sqlite.semantic_invalidation import install_legacy_triggers
+
+            install_legacy_triggers(conn)
     _ensure_local_device(conn)
     _ensure_dataset_identity(conn)
 

@@ -34,6 +34,7 @@ from people_context.domain.shared import normalize_name
 from people_context.domain.sync_bundle import (
     BundleRelationshipSynonym,
     BundleRelationshipType,
+    BundleUserPreference,
     InvalidBundleError,
     RestoreUnavailableError,
     SyncBundleDocument,
@@ -776,4 +777,37 @@ def test_restore_refuses_to_run_inside_an_outer_transaction(
         _restorer(conn).restore(bundle)
 
     conn.rollback()
+    conn.close()
+
+
+def test_old_bundle_semantic_preferences_are_not_restored(tmp_path: Path, bundle: SyncBundleDocument) -> None:
+    bundle.snapshot.user_preferences.extend([
+        BundleUserPreference(key="semantic_embedding_model_id", value="old", updated_at=_NOW),
+        BundleUserPreference(key="semantic_embedding_dimension", value=256, updated_at=_NOW),
+    ])
+    conn = open_db(tmp_path / "target.db")
+    _restorer(conn).restore(bundle)
+    count = conn.execute("SELECT COUNT(*) FROM user_preferences WHERE key LIKE 'semantic_embedding_%'").fetchone()[0]
+    assert count == 0
+    conn.close()
+
+
+def test_registered_semantic_profile_refuses_restore(tmp_path: Path, bundle: SyncBundleDocument) -> None:
+    conn = open_db(tmp_path / "target.db")
+    conn.execute("INSERT INTO semantic_profiles VALUES ('local', 'semantic_profile_test', 'model', 256, 'v1', 0)")
+    conn.commit()
+    with pytest.raises(TargetNotEmptyError) as error:
+        _restorer(conn).restore(bundle)
+    assert any(detail.startswith("semantic_profiles: 1 row(s)") for detail in error.value.details)
+    conn.close()
+
+
+def test_orphan_profile_vector_table_refuses_restore(tmp_path: Path, bundle: SyncBundleDocument) -> None:
+    conn = open_db(tmp_path / "target.db")
+    conn.execute("CREATE VIRTUAL TABLE semantic_profile_orphan USING fts5(entity_id)")
+    conn.execute("INSERT INTO semantic_profile_orphan VALUES ('person')")
+    conn.commit()
+    with pytest.raises(TargetNotEmptyError) as error:
+        _restorer(conn).restore(bundle)
+    assert any(detail.startswith("semantic_profile_orphan: 1 row(s)") for detail in error.value.details)
     conn.close()

@@ -73,7 +73,10 @@ class RestoreSyncBundle:
                 "traits": len(snapshot.traits),
                 "interactions": len(snapshot.interactions),
                 "reminders": len(snapshot.reminders),
-                "preferences": len(snapshot.user_preferences),
+                "preferences": sum(
+                    row.key not in ("semantic_embedding_model_id", "semantic_embedding_dimension")
+                    for row in snapshot.user_preferences
+                ),
                 "audit entries": len(snapshot.audit_log),
                 "relationship types": len(vocabulary.types),
                 "relationship synonyms": len(vocabulary.synonyms),

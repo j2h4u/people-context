@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime
 from types import ModuleType
 
 from people_context.adapters.model2vec_embeddings import MODEL_DIMENSION
+from people_context.adapters.sqlite.semantic_invalidation import (
+    drop_legacy_triggers,
+    drop_profile_triggers,
+    install_legacy_triggers,
+    install_profile_triggers,
+)
 from people_context.adapters.sqlite.unit_of_work import SqliteUnitOfWork
 from people_context.ports.semantic import (
     SemanticDocument,
@@ -24,6 +32,184 @@ _VECTOR_TABLE = "semantic_vectors"
 
 class SqliteVecNotAvailableError(RuntimeError):
     """Raised when sqlite-vec is unavailable or cannot be loaded."""
+
+
+class SqliteProfileIndex:
+    """A separately published, derived vector index for one embedding profile."""
+
+    def __init__(self, conn: sqlite3.Connection, profile: str) -> None:
+        self._conn = conn
+        self._profile = profile
+        self._table = "semantic_profile_" + hashlib.sha256(profile.encode()).hexdigest()
+        self._serialize = _load_sqlite_vec(conn).serialize_float32
+
+    def get_metadata(self) -> SemanticIndexMetadata | None:
+        row = self._conn.execute(
+            "SELECT model_id, dimension FROM semantic_profiles WHERE profile = ?", (self._profile,)
+        ).fetchone()
+        return None if row is None else SemanticIndexMetadata(model_id=row[0], dimension=row[1])
+
+    def search(self, kind: str, vector: list[float], limit: int) -> list[VectorSearchHit]:
+        metadata = self.get_metadata()
+        if metadata is None:
+            raise SqliteVecNotAvailableError("semantic profile is missing")
+        self._validate(vector, metadata.dimension)
+        rows = self._conn.execute(
+            f"SELECT entity_id, distance FROM {self._table} "
+            "WHERE embedding MATCH ? AND kind = ? AND k = ? ORDER BY distance",
+            (self._serialize(vector), kind, limit),
+        ).fetchall()
+        return [VectorSearchHit(entity_id=row[0][len(kind) + 1 :], distance=float(row[1])) for row in rows]
+
+    def publish(
+        self,
+        documents: list[SemanticDocument],
+        vectors: list[list[float]],
+        metadata: SemanticIndexMetadata,
+        projection: str,
+        current_documents: Callable[[], list[SemanticDocument]],
+        records: dict[tuple[str, str], tuple[str, str]] | None = None,
+        current_records: Callable[[], dict[tuple[str, str], tuple[str, str]]] | None = None,
+    ) -> None:
+        """Publish only if the source projection is unchanged under the write lock."""
+        if self._conn.in_transaction:
+            raise RuntimeError("profile publication requires an independent transaction")
+        if len(documents) != len(vectors) or metadata.dimension <= 0:
+            raise ValueError("invalid profile vectors")
+        if records is not None and set(records) != {(doc.kind, doc.entity_id) for doc in documents}:
+            raise ValueError("profile records do not match documents")
+        for vector in vectors:
+            self._validate(vector, metadata.dimension)
+        with SqliteUnitOfWork(self._conn, immediate=True):
+            if current_documents() != documents:
+                raise ValueError("semantic source changed during rebuild")
+            if records is not None and (current_records is None or current_records() != records):
+                raise ValueError("semantic source changed during rebuild")
+            previous = self.get_metadata()
+            if previous is not None and previous.dimension != metadata.dimension:
+                drop_profile_triggers(self._conn, self._table)
+                self._conn.execute(f"DROP TABLE {self._table}")
+            self._conn.execute(
+                f"CREATE VIRTUAL TABLE IF NOT EXISTS {self._table} USING vec0("
+                f"entity_id TEXT PRIMARY KEY, kind TEXT PARTITION KEY, "
+                f"embedding FLOAT[{metadata.dimension}] DISTANCE_METRIC=cosine)"
+            )
+            install_profile_triggers(self._conn, self._table)
+            self._conn.execute(f"DELETE FROM {self._table}")
+            self._conn.executemany(
+                f"INSERT INTO {self._table} (entity_id, kind, embedding) VALUES (?, ?, ?)",
+                [(f"{doc.kind}:{doc.entity_id}", doc.kind, self._serialize(vec))
+                 for doc, vec in zip(documents, vectors, strict=True)],
+            )
+            self._conn.execute(
+                "INSERT INTO semantic_profiles (profile, table_name, model_id, dimension, projection, dirty) "
+                "VALUES (?, ?, ?, ?, ?, 0) "
+                "ON CONFLICT(profile) DO UPDATE SET model_id=excluded.model_id, "
+                "dimension=excluded.dimension, projection=excluded.projection, dirty=0",
+                (self._profile, self._table, metadata.model_id, metadata.dimension, projection),
+            )
+            self._conn.execute("DELETE FROM semantic_profile_records WHERE profile = ?", (self._profile,))
+            self._conn.execute("DELETE FROM semantic_profile_pending WHERE profile = ?", (self._profile,))
+            self._conn.executemany(
+                "INSERT INTO semantic_profile_records VALUES (?, ?, ?, ?, ?)",
+                [(self._profile, kind, entity_id, person_id, fingerprint)
+                 for (kind, entity_id), (person_id, fingerprint) in (records or {}).items()],
+            )
+
+    def lookup(self, kind: str, entity_id: str) -> tuple[str, str] | None:
+        row = self._conn.execute(
+            "SELECT person_id, fingerprint FROM semantic_profile_records "
+            "WHERE profile = ? AND kind = ? AND entity_id = ?",
+            (self._profile, kind, entity_id),
+        ).fetchone()
+        return None if row is None else (row[0], row[1])
+
+    def is_dirty(self) -> bool:
+        row = self._conn.execute("SELECT dirty FROM semantic_profiles WHERE profile = ?", (self._profile,)).fetchone()
+        return row is None or bool(row[0])
+
+    def pending(self, limit: int) -> list[tuple[str, str]]:
+        rows = self._conn.execute(
+            "SELECT kind, entity_id FROM semantic_profile_pending WHERE profile = ? ORDER BY kind, entity_id LIMIT ?",
+            (self._profile, limit),
+        ).fetchall()
+        return [(row[0], row[1]) for row in rows]
+
+    def repair(
+        self, kind: str, entity_id: str, vector: list[float] | None, person_id: str | None,
+        fingerprint: str | None, current_record: Callable[[], tuple[str, str] | None],
+        expected_metadata: SemanticIndexMetadata, expected_projection: str,
+    ) -> None:
+        if self._conn.in_transaction:
+            raise RuntimeError("profile repair requires an independent transaction")
+        metadata = self.get_metadata()
+        if metadata is None:
+            raise ValueError("semantic profile is missing")
+        expected = None if person_id is None or fingerprint is None else (person_id, fingerprint)
+        if expected is not None:
+            if vector is None:
+                raise ValueError("semantic vector is missing")
+            self._validate(vector, metadata.dimension)
+        with SqliteUnitOfWork(self._conn, immediate=True):
+            row = self._conn.execute(
+                "SELECT model_id, dimension, projection FROM semantic_profiles WHERE profile = ?", (self._profile,)
+            ).fetchone()
+            pending = self._conn.execute(
+                "SELECT 1 FROM semantic_profile_pending WHERE profile = ? AND kind = ? AND entity_id = ?",
+                (self._profile, kind, entity_id),
+            ).fetchone()
+            if (row is None or (row[0], row[1], row[2]) !=
+                    (expected_metadata.model_id, expected_metadata.dimension, expected_projection) or pending is None):
+                raise ValueError("semantic profile changed during repair")
+            if current_record() != expected:
+                raise ValueError("semantic source changed during repair")
+            vector_id = f"{kind}:{entity_id}"
+            self._conn.execute(f"DELETE FROM {self._table} WHERE entity_id = ?", (vector_id,))
+            self._conn.execute(
+                "DELETE FROM semantic_profile_records WHERE profile = ? AND kind = ? AND entity_id = ?",
+                (self._profile, kind, entity_id),
+            )
+            if expected is not None and vector is not None:
+                self._conn.execute(f"INSERT INTO {self._table} VALUES (?, ?, ?)",
+                                   (vector_id, kind, self._serialize(vector)))
+                self._conn.execute("INSERT INTO semantic_profile_records VALUES (?, ?, ?, ?, ?)",
+                                   (self._profile, kind, entity_id, *expected))
+            self._conn.execute("DELETE FROM semantic_profile_pending WHERE profile = ? AND kind = ? AND entity_id = ?",
+                               (self._profile, kind, entity_id))
+            self._conn.execute(
+                "UPDATE semantic_profiles SET dirty = EXISTS(SELECT 1 FROM semantic_profile_pending WHERE profile = ?) "
+                "WHERE profile = ?", (self._profile, self._profile),
+            )
+
+    @staticmethod
+    def _validate(vector: list[float], dimension: int) -> None:
+        if len(vector) != dimension or not all(math.isfinite(value) for value in vector) or not any(vector):
+            raise ValueError("invalid semantic vector")
+
+
+def rollback_semantic_profiles(conn: sqlite3.Connection) -> None:
+    """Remove derived profile tables and restore the recorded predecessor schema version."""
+    if conn.in_transaction:
+        raise RuntimeError("profile rollback requires an independent transaction")
+    with SqliteUnitOfWork(conn, immediate=True):
+        if conn.execute("PRAGMA user_version").fetchone()[0] != 18:
+            raise ValueError("later migrations prevent semantic profile rollback")
+        previous = conn.execute("SELECT previous_version FROM semantic_profile_schema").fetchone()[0]
+        rows = conn.execute("SELECT profile, table_name FROM semantic_profiles").fetchall()
+        drop_legacy_triggers(conn)
+        for profile, table in rows:
+            if profile == "legacy" and table == "semantic_vectors":
+                continue
+            expected = "semantic_profile_" + hashlib.sha256(profile.encode()).hexdigest()
+            if table != expected:
+                raise ValueError("invalid semantic profile table name")
+            drop_profile_triggers(conn, table)
+            conn.execute(f"DROP TABLE {table}")
+        conn.execute("DROP TABLE semantic_profile_pending")
+        conn.execute("DROP TABLE semantic_profile_records")
+        conn.execute("DROP TABLE semantic_profiles")
+        conn.execute("DROP TABLE semantic_profile_schema")
+        conn.execute(f"PRAGMA user_version = {int(previous)}")
 
 
 class SqliteVectorIndex:
@@ -64,7 +250,11 @@ class SqliteVectorIndex:
                 ORDER BY distance""",
             (self._serialize(vector), kind, limit),
         ).fetchall()
-        return [VectorSearchHit(entity_id=row["entity_id"], distance=float(row["distance"])) for row in rows]
+        return [
+            VectorSearchHit(entity_id=row["entity_id"], distance=float(row["distance"]))
+            for row in rows
+            if row["distance"] is not None
+        ]
 
     def get_metadata(self) -> SemanticIndexMetadata | None:
         values = _read_preferences(self._conn, [SEMANTIC_MODEL_ID_KEY, SEMANTIC_DIMENSION_KEY])
@@ -98,6 +288,26 @@ class SqliteVectorIndex:
             )
             self._write_preference(SEMANTIC_MODEL_ID_KEY, metadata.model_id, now)
             self._write_preference(SEMANTIC_DIMENSION_KEY, metadata.dimension, now)
+            self._conn.execute(
+                "INSERT INTO semantic_profiles (profile, table_name, model_id, dimension, projection) "
+                "VALUES ('legacy', 'semantic_vectors', ?, ?, 'legacy-v1') "
+                "ON CONFLICT(profile) DO UPDATE SET model_id=excluded.model_id, dimension=excluded.dimension",
+                (metadata.model_id, metadata.dimension),
+            )
+
+    def replace_if_current(
+        self,
+        documents: list[SemanticDocument],
+        vectors: list[list[float]],
+        metadata: SemanticIndexMetadata,
+        current_documents: Callable[[], list[SemanticDocument]],
+    ) -> None:
+        if self._conn.in_transaction:
+            raise RuntimeError("semantic publication requires an independent transaction")
+        with SqliteUnitOfWork(self._conn, immediate=True):
+            if current_documents() != documents:
+                raise ValueError("semantic source changed during rebuild")
+            self.replace_all(documents, vectors, metadata)
 
     def _ensure_table(self) -> None:
         self._conn.execute(
@@ -107,6 +317,7 @@ class SqliteVectorIndex:
                 embedding FLOAT[{MODEL_DIMENSION}] DISTANCE_METRIC=cosine
             )"""
         )
+        install_legacy_triggers(self._conn)
 
     def _table_exists(self) -> bool:
         row = self._conn.execute(
@@ -118,6 +329,8 @@ class SqliteVectorIndex:
     def _validate_vector(self, vector: list[float]) -> None:
         if len(vector) != MODEL_DIMENSION:
             raise ValueError(f"semantic vector must contain {MODEL_DIMENSION} values")
+        if not all(math.isfinite(value) for value in vector) or not any(vector):
+            raise ValueError("invalid semantic vector")
 
     def _write_preference(self, key: str, value: str | int, updated_at: str) -> None:
         self._conn.execute(

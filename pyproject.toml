@@ -22,6 +22,7 @@ classifiers = [
 # `pctx browse` imports them directly, not added.
 dependencies = [
     "mcp>=2,<3",
+    "httpx2>=2.5,<3",
     "pydantic>=2.7",
     "python-ulid>=2.2",
     "starlette>=1,<2",
@@ -35,6 +36,7 @@ Repository = "https://github.com/JinyangWang27/people-context"
 Issues = "https://github.com/JinyangWang27/people-context/issues"
 
 [project.optional-dependencies]
+semantic-vectors = ["sqlite-vec>=0.1.9,<0.2"]
 semantic = [
     "model2vec>=0.8.2,<0.11",
     "sqlite-vec>=0.1.9,<0.2",

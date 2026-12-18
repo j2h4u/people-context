@@ -251,4 +251,11 @@ def create_local_semantic_updater(conn: Any) -> SemanticIndexUpdater | None:
         return None
     if metadata.model_id != MODEL_ID or metadata.dimension != MODEL_DIMENSION:
         raise ValueError("stored semantic model metadata does not match the configured model")
-    return SemanticIndexUpdater(create_local_embedding_provider(), open_sqlite_vector_index(conn))
+    class LazyProvider:
+        model_id = MODEL_ID
+        dimension = MODEL_DIMENSION
+
+        def embed(self, texts: list[str]) -> list[list[float]]:
+            return create_local_embedding_provider().embed(texts)
+
+    return SemanticIndexUpdater(LazyProvider(), open_sqlite_vector_index(conn))

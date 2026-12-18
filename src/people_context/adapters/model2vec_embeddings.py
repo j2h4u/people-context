@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 MODEL_REPOSITORY = "minishlab/potion-multilingual-128M"
@@ -75,7 +77,17 @@ def download_embedding_provider() -> Model2VecEmbeddingProvider:
     return Model2VecEmbeddingProvider(StaticModel.from_pretrained(model_path, force_download=False))
 
 
+_model_lock = Lock()
+
+
 def create_local_embedding_provider() -> Model2VecEmbeddingProvider:
+    """Load the cached local model once per process."""
+    with _model_lock:
+        return _load_local_embedding_provider()
+
+
+@lru_cache(maxsize=1)
+def _load_local_embedding_provider() -> Model2VecEmbeddingProvider:
     """Load only an already cached pinned snapshot; never make a network request."""
     try:
         from huggingface_hub import snapshot_download

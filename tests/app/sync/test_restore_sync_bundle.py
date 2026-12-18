@@ -201,3 +201,17 @@ def test_a_port_refusal_propagates_unchanged() -> None:
 
     assert error.value.code == "target_not_empty"
     assert error.value.details == ("persons: 3 row(s)",)
+
+
+def test_preview_excludes_legacy_semantic_preferences() -> None:
+    payload = _payload()
+    payload["snapshot"]["user_preferences"] = [
+        {"key": key, "value": value, "updated_at": "2026-07-19T12:00:00Z"}
+        for key, value in (
+            ("semantic_embedding_model_id", "old"),
+            ("semantic_embedding_dimension", 256),
+            ("communication_philosophy", "ordinary"),
+        )
+    ]
+    use_case = RestoreSyncBundle(_FakeRestorer())
+    assert use_case.preview(use_case.parse(json.dumps(payload))).counts["preferences"] == 1

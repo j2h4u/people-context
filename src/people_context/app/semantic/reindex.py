@@ -44,7 +44,11 @@ class ReindexSemantic:
             model_id=self._provider.model_id,
             dimension=self._provider.dimension,
         )
-        self._rebuilder.replace_all(documents, vectors, metadata)
+        guarded = getattr(self._rebuilder, "replace_if_current", None)
+        if guarded is None:
+            self._rebuilder.replace_all(documents, vectors, metadata)
+        else:
+            guarded(documents, vectors, metadata, self._documents.list_documents)
         return ReindexSemanticResult(
             entities=len(documents),
             people=sum(document.kind == "person" for document in documents),

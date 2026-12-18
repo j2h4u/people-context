@@ -571,6 +571,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Explicitly download/cache the pinned multilingual model and atomically rebuild semantic vectors.",
     )
+    reindex.add_argument("--profile", choices=("legacy", "records-local", "records-neuraldeep"), default="legacy")
+    reindex.add_argument(
+        "--repair-semantic-profile",
+        choices=("records-neuraldeep",),
+        help="Rebuild only the selected remote profile to repair it.",
+    )
+    reindex.add_argument("--rollback-semantic-profiles", action="store_true")
+    reindex.add_argument("--list-semantic-profiles", action="store_true")
 
     import_cmd = subparsers.add_parser(
         "import",

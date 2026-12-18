@@ -8,6 +8,9 @@ client model gets an actionable payload instead of a protocol error.
 
 from __future__ import annotations
 
+import asyncio
+import os
+import re
 from typing import TYPE_CHECKING, Any, Literal
 
 from mcp.types import ToolAnnotations
@@ -16,6 +19,7 @@ from pydantic import ValidationError
 from people_context.adapters.mcp.security import SENSITIVE_CONTEXT_ENV, process_elevation_enabled
 from people_context.adapters.mcp.tools.references import resolve_reference
 from people_context.adapters.mcp.tools.tool_errors import flag_refusals, validation_error_payload
+from people_context.adapters.model2vec_embeddings import MODEL_DIMENSION, MODEL_ID, create_local_embedding_provider
 from people_context.app.capture import CaptureKind, QuickCaptureInput
 from people_context.app.people import (
     AliasInput,
@@ -153,14 +157,76 @@ def register(mcp: MCPServer, deps: RuntimeUseCases) -> None:
         query: str,
         kinds: list[str] | None = None,
         limit: int = 10,
+        profile: str | None = None,
+        mode: str | None = None,
     ) -> dict[str, Any]:
         """Search active people and safe interaction summaries by multilingual semantic similarity.
 
-        This optional local search requires an explicit `pctx reindex --semantic` first. It never
-        downloads a model while serving a query and refuses to mix vectors from different model revisions.
+        Local search requires an explicit `pctx reindex --semantic` first and never downloads a model
+        while serving a query. The explicitly enabled records-neuraldeep profile sends the query,
+        after removing recognized name words, to NeuralDeep. Other personal text can remain.
         """
         try:
-            return deps.semantic_search.execute(query, kinds=kinds, limit=limit).model_dump(mode="json")
+            deps.semantic_search._validate(query, kinds if kinds is not None else ["person", "interaction"], limit)
+            if len(query.encode("utf-8")) > 8192:
+                return {"error": "query_too_large", "message": "query exceeds 8 KiB"}
+            if mode not in (None, "records"):
+                return {"error": "invalid_mode", "message": "unsupported mode"}
+            if profile == "records-neuraldeep" and mode is None:
+                mode = "records"
+            allowed_profiles = (None, "records-local", "records-neuraldeep") if mode == "records" else (None, "legacy")
+            if profile not in allowed_profiles:
+                return {"status": "not_available", "reason_code": "unknown_profile"}
+            if mode == "records" and kinds is not None:
+                return {"error": "invalid_kinds", "message": "kinds are not used in records mode"}
+            try:
+                if mode != "records":
+                    result = (await deps.semantic_search.execute_async(query, kinds=kinds, limit=limit)).model_dump(
+                        mode="json"
+                    )
+                    if profile == "legacy" and result["status"] == "not_available":
+                        reason = "not_built" if "metadata is missing" in result["reason"] else "model_unavailable"
+                        return {"status": "not_available", "reason_code": reason}
+                    return result
+                selected_profile = profile or "records-local"
+                remote = selected_profile == "records-neuraldeep"
+                if remote and os.environ.get("PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS") != "1":
+                    return {"status": "not_available", "reason_code": "disabled"}
+                try:
+                    search = deps.record_search(selected_profile)
+                except LookupError:
+                    return {"status": "not_available", "reason_code": "not_built"}
+                metadata = search._index.get_metadata()
+                if metadata is None:
+                    return {"status": "not_available", "reason_code": "not_built"}
+                expected_model = "neuraldeep/e5-large:1024:passage:query" if remote else MODEL_ID
+                expected_dimension = 1024 if remote else MODEL_DIMENSION
+                if metadata.model_id != expected_model or metadata.dimension != expected_dimension:
+                    return {"status": "not_available", "reason_code": "model_mismatch"}
+                row = search._records.connection.execute(
+                    "SELECT projection FROM semantic_profiles WHERE profile = ?", (selected_profile,)
+                ).fetchone()
+                if row is None or row[0] != search._projection:
+                    return {"status": "not_available", "reason_code": "projection_mismatch"}
+                if remote:
+                    from people_context.adapters.neuraldeep_settings import create_records_provider
+
+                    remote_query = search.remote_query(query)
+                    if not re.search(r"\w", remote_query):
+                        return {"error": "empty_remote_query", "message": "query has no text after removing name"}
+                    try:
+                        provider = create_records_provider()
+                    except ValueError:
+                        return {"status": "not_available", "reason_code": "configuration"}
+                    vector = await asyncio.to_thread(provider.embed_query, remote_query)
+                else:
+                    await search.refresh_pending(create_local_embedding_provider)
+                    vector = await asyncio.to_thread(
+                        lambda: create_local_embedding_provider().embed([query.strip()])[0]
+                    )
+                return search.execute(query, vector, limit, expected=metadata)
+            except Exception:
+                return {"status": "not_available", "reason_code": "model_or_index_unavailable"}
         except SemanticSearchValidationError as exc:
             return {"error": exc.code, "message": str(exc)}
 

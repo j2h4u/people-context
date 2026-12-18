@@ -705,7 +705,7 @@ documented instead of asserting more, so a claim is never wider than its source.
 |---|---|---|---|
 | Storage at rest | One local SQLite file on the user's machine, plaintext in v1 | Vendor-operated back-end systems, tied to the account | Managed platform storage, or an open-source deployment on infrastructure you run |
 | Vendor breach or legal demand | No vendor holds a copy, so there is no vendor account to breach or subpoena; exposure follows the user's own device, backups, and legal position | The vendor holds the data and both vendors publish policies for disclosing it under legal process | Follows the deployment: the managed platform places the data with the vendor, a self-hosted deployment does not |
-| Fully offline | Yes for ordinary use; only `pctx reindex --semantic` may reach the network | No offline mode is documented; memory is an account feature of the hosted service | The managed platform is hosted; a self-hosted deployment runs on your own infrastructure and can use local models |
+| Fully offline | Yes for ordinary use; explicit semantic reindex may reach the network; the opt-in NeuralDeep profile sends eligible records to its API | No offline mode is documented; memory is an account feature of the hosted service | The managed platform is hosted; a self-hosted deployment runs on your own infrastructure and can use local models |
 | Deletion | `forget` hard-deletes the targeted rows and redacts covered audit and changelog payloads in the same transaction | Deletion is a request to the vendor, subject to documented back-end retention windows | Delete, batch-delete, and filter-scoped delete APIs against the deployment holding the data |
 
 Sources, by vendor and axis:

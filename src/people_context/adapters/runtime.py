@@ -23,6 +23,7 @@ from people_context.adapters.semantic_indexing import (
     IndexingRecordStore,
     create_local_semantic_updater,
 )
+from people_context.adapters.semantic_record_search import RecordSearch
 from people_context.adapters.sqlite.audit_log import SqliteAuditLog
 from people_context.adapters.sqlite.bootstrap_restore import SqliteBootstrapRestorer
 from people_context.adapters.sqlite.bundle_reader import SqliteBundleReader
@@ -47,15 +48,18 @@ from people_context.adapters.sqlite.relationship_store import SqliteRelationship
 from people_context.adapters.sqlite.relationship_vocabulary import SqliteRelationshipVocabularyStore
 from people_context.adapters.sqlite.repository import SqlitePeopleRepository
 from people_context.adapters.sqlite.semantic import (
+    SqliteProfileIndex,
     SqliteSemanticDocumentReader,
     SqliteSemanticEntityReader,
     SqliteSemanticMetadataReader,
     open_sqlite_vector_index,
 )
+from people_context.adapters.sqlite.semantic_records import SqliteRecordProjectionReader
 from people_context.adapters.sqlite.source_store import SqliteImportSourceStore
 from people_context.adapters.sqlite.stats_reader import SqliteStatsReader
 from people_context.adapters.sqlite.timeline_reader import SqlitePersonTimelineReader
 from people_context.adapters.sqlite.trait_evidence import SqliteTraitEvidenceStore
+from people_context.adapters.sqlite.unit_of_work import SqliteUnitOfWork
 from people_context.adapters.sqlite.vault_reader import SqliteVaultReader
 from people_context.app.capture import QuickCapture
 from people_context.app.context import (
@@ -156,6 +160,7 @@ class RuntimeUseCases:
     list_person_index: ListPersonIndex
     search_people: SearchPeople
     semantic_search: SemanticSearch
+    record_search: Callable[[str], RecordSearch]
     remember_person: RememberPerson
     quick_capture: QuickCapture
     manage_contacts: ManageContacts
@@ -381,7 +386,9 @@ def build_runtime(
             lambda: open_sqlite_vector_index(conn),
             MODEL_ID,
             MODEL_DIMENSION,
+            lambda: SqliteUnitOfWork(conn),
         ),
+        record_search=lambda profile: _create_record_search(conn, sqlite_repo, profile),
         remember_person=remember_person,
         manage_contacts=ManageContacts(repo, repo, audit, runtime_clock),
         edit_person=EditPerson(repo, repo, audit, runtime_clock),
@@ -514,4 +521,25 @@ def build_runtime(
         trait_evidence=trait_evidence,
         semantic_documents=semantic_documents,
         use_cases=use_cases,
+    )
+
+
+def _create_record_search(conn: sqlite3.Connection, repo: SqlitePeopleRepository, profile: str) -> RecordSearch:
+    if conn.execute("SELECT 1 FROM semantic_profiles WHERE profile = ?", (profile,)).fetchone() is None:
+        raise LookupError("not_built")
+    reader: SqliteRecordProjectionReader
+    if profile == "records-neuraldeep":
+        from people_context.adapters.sqlite.semantic_records import SqliteCurrentRecordProjectionReader
+
+        reader = SqliteCurrentRecordProjectionReader(conn)
+        projection = "records-current-v1"
+    else:
+        reader = SqliteRecordProjectionReader(conn)
+        projection = "records-v1"
+    return RecordSearch(
+        SqliteProfileIndex(conn, profile),
+        reader,
+        lambda query: SearchPeople(repo).execute(query, limit=100),
+        profile,
+        projection,
     )

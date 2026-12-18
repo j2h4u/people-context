@@ -65,6 +65,7 @@ class SqliteExportReader:
                 "updated_at": row["updated_at"],
             }
             for row in self._conn.execute("SELECT * FROM user_preferences ORDER BY key").fetchall()
+            if row["key"] not in ("semantic_embedding_model_id", "semantic_embedding_dimension")
         ]
         audit_log = [self._audit_entry(row).model_dump(mode="json") for row in self._audit_rows()]
         return ExportSnapshot(
