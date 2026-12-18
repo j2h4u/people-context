@@ -250,7 +250,11 @@ class SqliteVectorIndex:
                 ORDER BY distance""",
             (self._serialize(vector), kind, limit),
         ).fetchall()
-        return [VectorSearchHit(entity_id=row["entity_id"], distance=float(row["distance"])) for row in rows]
+        return [
+            VectorSearchHit(entity_id=row["entity_id"], distance=float(row["distance"]))
+            for row in rows
+            if row["distance"] is not None
+        ]
 
     def get_metadata(self) -> SemanticIndexMetadata | None:
         values = _read_preferences(self._conn, [SEMANTIC_MODEL_ID_KEY, SEMANTIC_DIMENSION_KEY])
@@ -272,8 +276,6 @@ class SqliteVectorIndex:
             raise ValueError(f"semantic index dimension must be {MODEL_DIMENSION}")
         for vector in vectors:
             self._validate_vector(vector)
-            if not all(math.isfinite(value) for value in vector) or not any(vector):
-                raise ValueError("invalid semantic vector")
         now = datetime.now(UTC).isoformat()
         with SqliteUnitOfWork(self._conn):
             self._conn.execute(f"DELETE FROM {_VECTOR_TABLE}")
@@ -327,6 +329,8 @@ class SqliteVectorIndex:
     def _validate_vector(self, vector: list[float]) -> None:
         if len(vector) != MODEL_DIMENSION:
             raise ValueError(f"semantic vector must contain {MODEL_DIMENSION} values")
+        if not all(math.isfinite(value) for value in vector) or not any(vector):
+            raise ValueError("invalid semantic vector")
 
     def _write_preference(self, key: str, value: str | int, updated_at: str) -> None:
         self._conn.execute(

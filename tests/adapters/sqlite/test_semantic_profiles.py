@@ -58,3 +58,15 @@ def test_legacy_rebuild_rejects_invalid_vectors_without_replacing_index() -> Non
     with pytest.raises(ValueError, match="invalid semantic vector"):
         index.replace_all([doc], [[float("nan")] + [0.0] * 255], meta)
     assert index.search("person", vector, 1)[0].entity_id == "one"
+
+
+def test_legacy_update_and_query_reject_zero_vectors() -> None:
+    conn = open_db(":memory:")
+    index = create_sqlite_vector_index(conn)
+    vector = [1.0] + [0.0] * 255
+    index.upsert("person", "one", vector)
+    with pytest.raises(ValueError, match="invalid semantic vector"):
+        index.upsert("person", "one", [0.0] * 256)
+    with pytest.raises(ValueError, match="invalid semantic vector"):
+        index.search("person", [0.0] * 256, 1)
+    assert index.search("person", vector, 1)[0].entity_id == "one"
