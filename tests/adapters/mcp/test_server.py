@@ -1176,3 +1176,76 @@ def test_remote_records_mcp_is_gated_and_removes_names(tmp_path: Path, monkeypat
     result = _run(server, flow)
     assert all(hit["best_record"]["id"] != "f" for hit in result["results"])
     assert result["incomplete"] is True
+
+
+@_needs_sqlite_extensions
+def test_remote_records_prioritize_all_matching_names_before_global_cutoff(tmp_path: Path, monkeypatch: Any) -> None:
+    from people_context.adapters import neuraldeep_settings
+    from people_context.adapters.sqlite.semantic import SqliteProfileIndex
+    from people_context.adapters.sqlite.semantic_records import SqliteRecordProjectionReader
+
+    path = tmp_path / "names.db"
+    conn = open_db(path)
+    repo = SqlitePeopleRepository(conn)
+    repo.save_person(Person(id="p1", canonical_name="Татьяна Северова"))
+    repo.save_person(Person(id="p2", canonical_name="Татьяна Южная"))
+    with conn:
+        for person_id in ("p1", "p2"):
+            conn.execute(
+                "INSERT INTO facts (id, person_id, predicate, value, recorded_at, sensitivity, provenance_source) "
+                "VALUES (?, ?, 'профессия', 'гид', '2026', 'personal', 'test')",
+                ("guide-" + person_id, person_id),
+            )
+        for i in range(60):
+            pid = f"noise-{i:03}"
+            conn.execute(
+                "INSERT INTO persons (id, canonical_name, canonical_name_normalized, created_at, updated_at) "
+                "VALUES (?, ?, ?, '2026', '2026')",
+                (pid, pid, pid),
+            )
+            conn.execute(
+                "INSERT INTO facts (id, person_id, predicate, value, recorded_at, sensitivity, provenance_source) "
+                "VALUES (?, ?, 'occupation', 'other', '2026', 'personal', 'test')",
+                (pid, pid),
+            )
+    reader = SqliteRecordProjectionReader(conn)
+    records = reader.list_records()
+    docs = [SemanticDocument(r.kind, r.entity_id, r.text) for r in records]
+    mapping = {(r.kind, r.entity_id): (r.person_id, r.fingerprint) for r in records}
+    vectors = [
+        [0.8, 0.6, *([0.0] * 1022)] if d.entity_id.startswith("guide-") else [1.0, *([0.0] * 1023)] for d in docs
+    ]
+    SqliteProfileIndex(conn, "records-neuraldeep").publish(
+        docs,
+        vectors,
+        SemanticIndexMetadata("neuraldeep/e5-large:1024:passage:query", 1024),
+        "records-v2",
+        lambda: docs,
+        mapping,
+        lambda: mapping,
+    )
+    conn.close()
+    sent: list[str] = []
+
+    class Provider:
+        def embed_query(self, query: str) -> list[float]:
+            sent.append(query)
+            return [1.0, *([0.0] * 1023)]
+
+    monkeypatch.setenv("PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS", "1")
+    monkeypatch.setattr(neuraldeep_settings, "create_records_provider", Provider)
+    server = build_server(db_path=path)
+
+    async def flow(client: Client) -> Any:
+        common = {"profile": "records-neuraldeep", "mode": "records", "limit": 5}
+        ambiguous = await client.call_tool("semantic_search", {"query": "гид Татьяна", **common})
+        full = await client.call_tool("semantic_search", {"query": "гид Татьяна Южная", **common})
+        unnamed = await client.call_tool("semantic_search", {"query": "гид", **common})
+        return ambiguous.structured_content, full.structured_content, unnamed.structured_content
+
+    ambiguous, full, unnamed = _run(server, flow)
+    assert {item["person_id"] for item in ambiguous["results"][:2]} == {"p1", "p2"}
+    assert all(item["best_record"]["id"].startswith("guide-") for item in ambiguous["results"][:2])
+    assert full["results"][0]["person_id"] == "p2"
+    assert unnamed["results"][0]["person_id"].startswith("noise-")
+    assert sent == ["гид", "гид", "гид"]

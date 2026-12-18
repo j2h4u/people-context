@@ -32,20 +32,34 @@ class RecordSearch:
         self._projection = projection
 
     def _name_matches(self, query: str) -> tuple[set[str], set[str]]:
-        people: set[str] = set()
-        words: set[str] = set()
-        for word in re.findall(r"\w+", query.casefold()):
-            if len(word) < 3:
-                continue
-            matches = [
-                hit
-                for hit in self._search_names(word)
-                if word in re.findall(r"\w+", " ".join([hit.canonical_name, *hit.aliases]).casefold())
-            ]
-            if len(matches) == 1:
-                people.add(matches[0].person_id)
-                words.add(word)
-        return people, words
+        query_words = re.findall(r"\w+", query.casefold())
+        names = self._records.connection.execute(
+            "SELECT id, canonical_name, preferred_name, given_name, family_name FROM persons WHERE deleted_at IS NULL"
+        ).fetchall()
+        aliases = self._records.connection.execute(
+            "SELECT a.person_id, a.value FROM aliases a JOIN persons p ON p.id = a.person_id WHERE p.deleted_at IS NULL"
+        ).fetchall()
+        candidates: list[tuple[int, str, tuple[str, ...]]] = []
+        for row in names:
+            for value in row[1:]:
+                if value:
+                    parts = tuple(re.findall(r"\w+", value.casefold()))
+                    candidates.extend((len(span), row[0], span) for span in (parts, *((part,) for part in parts)))
+        for owner, value in aliases:
+            parts = tuple(re.findall(r"\w+", value.casefold()))
+            candidates.extend((len(span), owner, span) for span in (parts, *((part,) for part in parts)))
+        matches = [
+            (length, owner, span)
+            for length, owner, span in candidates
+            if length and any(tuple(query_words[i : i + length]) == span for i in range(len(query_words) - length + 1))
+        ]
+        if not matches:
+            return set(), set()
+        longest = max(length for length, _, _ in matches)
+        return (
+            {owner for length, owner, _ in matches if length == longest},
+            {word for length, _, span in matches if length == longest for word in span},
+        )
 
     def remote_query(self, query: str) -> str:
         """Remove recognized person-name words before a remote embedding call."""
@@ -108,23 +122,32 @@ class RecordSearch:
 
     def _execute_snapshot(self, query: str, vector: list[float], limit: int) -> dict[str, Any]:
         budget = min(10 * limit, 1000)
-        hits = [
-            (kind, hit)
-            for kind in (
-                "summary",
-                "fact",
-                "affiliation",
-                "education",
-                "membership",
-                "interaction",
-                "relationship",
-                "trait",
-                "observation",
-            )
-            for hit in self._index.search(kind, vector, budget)
-        ]
-        hits.sort(key=lambda pair: (pair[1].distance, pair[0], pair[1].entity_id))
-        incomplete = self._index.is_dirty() or len(hits) >= budget
+        kinds = (
+            "summary",
+            "fact",
+            "affiliation",
+            "education",
+            "membership",
+            "interaction",
+            "relationship",
+            "trait",
+            "observation",
+        )
+        matched_names, _ = self._name_matches(query)
+        selected_hits = (
+            [
+                (kind, hit)
+                for kind in kinds
+                for hit in self._index.search(kind, vector, budget, person_ids=sorted(matched_names))
+            ]
+            if matched_names
+            else []
+        )
+        global_hits = [(kind, hit) for kind in kinds for hit in self._index.search(kind, vector, budget)]
+        selected_hits.sort(key=lambda pair: (pair[1].distance, pair[0], pair[1].entity_id))
+        global_hits.sort(key=lambda pair: (pair[1].distance, pair[0], pair[1].entity_id))
+        hits = selected_hits[:budget] + global_hits[:budget]
+        incomplete = self._index.is_dirty() or len(selected_hits) >= budget or len(global_hits) >= budget
         if self._profile == "records-neuraldeep":
             conn = self._records.connection
             records = self._records.list_records()
@@ -140,8 +163,7 @@ class RecordSearch:
             }
             incomplete = incomplete or current_projection != published
         grouped: dict[str, dict[str, Any]] = {}
-        matched_names, _ = self._name_matches(query)
-        for kind, hit in hits[:budget]:
+        for kind, hit in hits:
             current = self._records.get_record(kind, hit.entity_id)
             stored = self._index.lookup(kind, hit.entity_id)
             if current is None or stored is None:
