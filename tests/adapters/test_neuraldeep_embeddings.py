@@ -12,26 +12,28 @@ def test_documents_and_query_use_expected_wire_format(monkeypatch):
     def respond(request):
         payload = json.loads(request.content)
         requests.append(payload)
-        return httpx2.Response(200, json={"data": [
-            {"index": i, "embedding": [1.0] * 1024} for i in range(len(payload["input"]))
-        ]})
+        return httpx2.Response(
+            200, json={"data": [{"index": i, "embedding": [1.0] * 1024} for i in range(len(payload["input"]))]}
+        )
 
     original = httpx2.AsyncClient
     monkeypatch.setattr(httpx2, "AsyncClient", lambda **kwargs: original(transport=httpx2.MockTransport(respond)))
     provider = NeuralDeepEmbeddingProvider("https://api.neuraldeep.ru/v1", "secret")
     assert len(provider.embed(["one", "two"])) == 2
     assert len(provider.embed_query("three")) == 1024
-    assert requests == [{"model": "e5-large", "input": ["passage: one", "passage: two"]},
-                        {"model": "e5-large", "input": ["query: three"]}]
+    assert requests == [
+        {"model": "e5-large", "input": ["passage: one", "passage: two"]},
+        {"model": "e5-large", "input": ["query: three"]},
+    ]
 
 
 def test_invalid_host_and_vector_are_rejected(monkeypatch):
     with pytest.raises(ValueError):
         NeuralDeepEmbeddingProvider("https://example.com/v1", "secret")
     original = httpx2.AsyncClient
-    transport = httpx2.MockTransport(lambda request: httpx2.Response(200, json={"data": [
-        {"index": 0, "embedding": [0.0] * 1024}
-    ]}))
+    transport = httpx2.MockTransport(
+        lambda request: httpx2.Response(200, json={"data": [{"index": 0, "embedding": [0.0] * 1024}]})
+    )
     monkeypatch.setattr(httpx2, "AsyncClient", lambda **kwargs: original(transport=transport))
     with pytest.raises(NeuralDeepError, match="invalid_response"):
         NeuralDeepEmbeddingProvider("https://api.neuraldeep.ru/v1", "secret").embed(["one"])
@@ -137,3 +139,36 @@ def test_records_provider_requires_explicit_gate_and_key(monkeypatch):
         create_records_provider()
     monkeypatch.setenv("NEURALDEEP_PRIMARY_KEY", "test-key")
     assert create_records_provider().dimension == 1024
+
+
+def test_packed_vectors_use_one_request_per_batch(monkeypatch):
+    from array import array
+
+    calls = []
+
+    def respond(request):
+        payload = json.loads(request.content)
+        calls.append(payload)
+        return httpx2.Response(
+            200, json={"data": [{"index": i, "embedding": [0.5] * 1024} for i in range(len(payload["input"]))]}
+        )
+
+    original = httpx2.AsyncClient
+    monkeypatch.setattr(httpx2, "AsyncClient", lambda **kwargs: original(transport=httpx2.MockTransport(respond)))
+    provider = NeuralDeepEmbeddingProvider("https://api.neuraldeep.ru/v1", "secret")
+    vectors = provider.embed_packed(["x"] * 9)
+    assert len(vectors) == 9 and all(isinstance(v, array) and v.itemsize == 4 for v in vectors)
+    assert vectors[0][0] == 0.5
+    assert [len(call["input"]) for call in calls] == [8, 1]
+    assert provider.attempts == 2
+
+
+@pytest.mark.parametrize("value", [1e-100, 1e100])
+def test_packed_vectors_reject_float32_underflow_and_overflow(monkeypatch, value):
+    original = httpx2.AsyncClient
+    transport = httpx2.MockTransport(
+        lambda request: httpx2.Response(200, json={"data": [{"index": 0, "embedding": [value] * 1024}]})
+    )
+    monkeypatch.setattr(httpx2, "AsyncClient", lambda **kwargs: original(transport=transport))
+    with pytest.raises(NeuralDeepError, match="invalid_response"):
+        NeuralDeepEmbeddingProvider("https://api.neuraldeep.ru/v1", "secret").embed_packed(["one"])
