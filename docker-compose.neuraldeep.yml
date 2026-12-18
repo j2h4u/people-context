@@ -1,0 +1,9 @@
+services:
+  people-context:
+    build:
+      args:
+        INSTALL_SEMANTIC_VECTORS: "1"
+    env_file:
+      - /home/j2h4u/.secrets/neuraldeep.env
+    environment:
+      PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS: ${PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS:-0}

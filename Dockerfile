@@ -25,21 +25,31 @@ ENV UV_COMPILE_BYTECODE=1 \
 
 WORKDIR /app
 
+ARG INSTALL_SEMANTIC_VECTORS=0
+
 # Install the third-party dependencies first, using only the lockfile and project
 # metadata, so this expensive layer is cached across source-only changes.
-# `--no-dev` omits development tooling and the optional semantic extra, keeping
-# the runtime image small and free of any model-download dependencies.
+# `--no-dev` omits development tooling. The opt-in build argument installs only
+# sqlite-vec, without the local model dependencies.
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=uv.lock,target=uv.lock \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     --mount=type=bind,source=README.md,target=README.md \
-    uv sync --locked --no-dev --no-install-project
+    if [ "$INSTALL_SEMANTIC_VECTORS" = 1 ]; then \
+      uv sync --locked --no-dev --no-install-project --extra semantic-vectors; \
+    else \
+      uv sync --locked --no-dev --no-install-project; \
+    fi
 
 # Install the project itself into the same environment.
 COPY pyproject.toml uv.lock README.md /app/
 COPY src /app/src
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev
+    if [ "$INSTALL_SEMANTIC_VECTORS" = 1 ]; then \
+      uv sync --locked --no-dev --extra semantic-vectors; \
+    else \
+      uv sync --locked --no-dev; \
+    fi
 
 # ---- Runtime: minimal Python 3.12 -----------------------------------------
 FROM python:3.12-slim-bookworm@sha256:d50fb7611f86d04a3b0471b46d7557818d88983fc3136726336b2a4c657aa30b AS runtime

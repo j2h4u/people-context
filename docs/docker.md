@@ -137,3 +137,22 @@ After the package is public, later releases publish new tags without any further
 
 For a host installation using the remote profile without Model2Vec, run
 `uv sync --no-dev --extra semantic-vectors`. The standard Docker image does not include this extra.
+
+### Neural Deep on the deployment branch
+
+Use both `docker-compose.yml` and `docker-compose.neuraldeep.yml` for an
+operator-enabled deployment. The override adds `sqlite-vec` to the image and
+reads the existing Basic Memory credential file at
+`/home/j2h4u/.secrets/neuraldeep.env`. Set
+`PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS=1` explicitly to enable the profile.
+
+Check the configuration from the deployment checkout:
+
+```bash
+PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS=1 docker compose \
+  -f docker-compose.yml -f docker-compose.neuraldeep.yml config --quiet
+```
+
+Use `--quiet` because rendered Compose configuration can include the
+credential. Docker users with container inspection access can also read the
+container environment.
