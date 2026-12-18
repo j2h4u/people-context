@@ -8,13 +8,6 @@ import os
 import shlex
 import sys
 
-from people_context.adapters.model2vec_embeddings import (
-    MODEL_DOWNLOAD_SIZE,
-    MODEL_ID,
-    MODEL_URL,
-    download_embedding_provider,
-    semantic_cache_dir,
-)
 from people_context.adapters.runtime import ApplicationRuntime
 from people_context.adapters.sqlite.semantic import (
     SqliteProfileIndex,
@@ -256,18 +249,57 @@ def cmd_reindex(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
             "SELECT model_id, dimension FROM semantic_profiles WHERE profile = 'records-local'"
         ).fetchone()
         records = SemanticIndexMetadata(row[0], row[1]) if row else None
-        for name, metadata in (("legacy", legacy), ("records-local", records)):
+        remote_row = runtime.conn.execute(
+            "SELECT model_id, dimension FROM semantic_profiles WHERE profile = 'records-neuraldeep'"
+        ).fetchone()
+        remote = SemanticIndexMetadata(remote_row[0], remote_row[1]) if remote_row else None
+        for name, metadata, location in (
+            ("legacy", legacy, "local"),
+            ("records-local", records, "local"),
+            ("records-neuraldeep", remote, "remote"),
+        ):
             identity = f"{metadata.model_id} ({metadata.dimension} dimensions)" if metadata else "not built"
-            print(f"{name}: {identity}; local")
+            enabled = os.environ.get("PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS") == "1"
+            state = (
+                "; enabled"
+                if name == "records-neuraldeep" and enabled
+                else ("; disabled" if name == "records-neuraldeep" else "")
+            )
+            print(f"{name}: {identity}; {location}{state}")
         return 0
     if getattr(args, "rollback_semantic_profiles", False):
         rollback_semantic_profiles(runtime.conn)
         print("Removed derived semantic profiles and restored the previous schema version.")
         return 0
+    repair = getattr(args, "repair_semantic_profile", None)
+    profile = getattr(args, "profile", "legacy")
+    if repair and (args.semantic or profile != "legacy"):
+        print("Error: --repair-semantic-profile cannot be combined with --semantic or --profile.", file=sys.stderr)
+        return 2
+    if profile == "records-neuraldeep" and not args.semantic:
+        print("Error: records-neuraldeep requires --semantic.", file=sys.stderr)
+        return 2
+    if repair or (args.semantic and profile == "records-neuraldeep"):
+        try:
+            if os.environ.get("PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS") != "1":
+                print("Remote semantic profile is disabled.", file=sys.stderr)
+                return 1
+            return _reindex_records(runtime, None, profile="records-neuraldeep")
+        except Exception:  # noqa: BLE001 - do not print credentials or remote response data
+            print("Remote semantic reindex failed; verify the enable flag, credentials, and service.", file=sys.stderr)
+            return 1
     result = runtime.use_cases.reindex_people.execute()
     print(f"Reindexed {result.people} people and {result.names} names.")
     if not args.semantic:
         return 0
+    from people_context.adapters.model2vec_embeddings import (
+        MODEL_DOWNLOAD_SIZE,
+        MODEL_ID,
+        MODEL_URL,
+        download_embedding_provider,
+        semantic_cache_dir,
+    )
+
     print(f"Semantic model: {MODEL_ID}")
     print(f"Pinned artifact: {MODEL_URL}")
     print(f"Download size: {MODEL_DOWNLOAD_SIZE}")
@@ -292,8 +324,15 @@ def cmd_reindex(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     return 0
 
 
-def _reindex_records(runtime: ApplicationRuntime, provider: EmbeddingProvider) -> int:
-    reader = SqliteRecordProjectionReader(runtime.conn)
+def _reindex_records(
+    runtime: ApplicationRuntime, provider: EmbeddingProvider | None, *, profile: str = "records-local"
+) -> int:
+    if profile == "records-neuraldeep":
+        from people_context.adapters.sqlite.semantic_records import SqliteCurrentRecordProjectionReader
+
+        reader = SqliteCurrentRecordProjectionReader(runtime.conn)
+    else:
+        reader = SqliteRecordProjectionReader(runtime.conn)
     records = reader.list_records()
     documents = [SemanticDocument(record.kind, record.entity_id, record.text) for record in records]
     mapping = {(record.kind, record.entity_id): (record.person_id, record.fingerprint) for record in records}
@@ -308,16 +347,23 @@ def _reindex_records(runtime: ApplicationRuntime, provider: EmbeddingProvider) -
 
     if sum(len(document.text.encode("utf-8")) for document in documents) > 16 * 1024 * 1024:
         raise ValueError("semantic rebuild exceeds the input size limit")
-    if len(documents) * provider.dimension * 32 > 16 * 1024 * 1024:
-        raise ValueError("semantic rebuild exceeds the vector staging limit")
+    dimension = 1024 if profile == "records-neuraldeep" else provider.dimension if provider else 0
+    if len(documents) * dimension * 32 > 16 * 1024 * 1024:
+        print("Semantic rebuild exceeds the vector staging limit (512 records for NeuralDeep).", file=sys.stderr)
+        return 1
+    if provider is None:
+        from people_context.adapters.neuraldeep_settings import create_records_provider
+
+        provider = create_records_provider()
     vectors = []
-    for start in range(0, len(documents), 64):
-        vectors.extend(provider.embed([document.text for document in documents[start : start + 64]]))
-    SqliteProfileIndex(runtime.conn, "records-local").publish(
+    batch_size = max(len(documents), 1) if profile == "records-neuraldeep" else 64
+    for start in range(0, len(documents), batch_size):
+        vectors.extend(provider.embed([document.text for document in documents[start : start + batch_size]]))
+    SqliteProfileIndex(runtime.conn, profile).publish(
         documents,
         vectors,
         SemanticIndexMetadata(provider.model_id, provider.dimension),
-        "records-v1",
+        "records-current-v1" if profile == "records-neuraldeep" else "records-v1",
         current_documents,
         mapping,
         current_records,

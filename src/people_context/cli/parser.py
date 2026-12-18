@@ -190,14 +190,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    benchmark = subparsers.add_parser(
-        "neuraldeep-benchmark", help="Benchmark frozen fictional records using NeuralDeep."
-    )
-    benchmark.add_argument(
-        "--manifest", required=True, help="New directory for the benchmark manifest, created before requests."
-    )
-    benchmark.add_argument("--probe", action="store_true", help="Send exactly one fictional passage.")
-
     db_path = subparsers.add_parser("db-path", help="Print the resolved database path.")
     db_path.add_argument("-v", "--verbose", action="store_true", help="Show the full resolution trace.")
 
@@ -579,7 +571,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Explicitly download/cache the pinned multilingual model and atomically rebuild semantic vectors.",
     )
-    reindex.add_argument("--profile", choices=("legacy", "records-local"), default="legacy")
+    reindex.add_argument("--profile", choices=("legacy", "records-local", "records-neuraldeep"), default="legacy")
+    reindex.add_argument(
+        "--repair-semantic-profile",
+        choices=("records-neuraldeep",),
+        help="Rebuild only the selected remote profile to repair it.",
+    )
     reindex.add_argument("--rollback-semantic-profiles", action="store_true")
     reindex.add_argument("--list-semantic-profiles", action="store_true")
 

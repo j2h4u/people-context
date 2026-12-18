@@ -20,8 +20,8 @@ deployment. See the [README quick start](../README.md#quick-start).
   container default.
 - Runtime makes no outbound network request. As everywhere else, only the explicit
   `pctx reindex --semantic` command may download the pinned model, and the semantic extra is not
-  installed in this image. The explicit `pctx neuraldeep-benchmark` also contacts NeuralDeep, using only
-  its built-in fictional inputs; it is separate from ordinary server operation.
+  installed in this image. An explicitly enabled `records-neuraldeep` reindex or repair sends eligible
+  record text to NeuralDeep; ordinary server startup and writes do not.
 
 ## Supported architecture
 
@@ -134,11 +134,3 @@ publishes it:
 This is deliberately a manual, one-time step rather than an automated one: automating it would require a
 longer-lived, higher-scope token than the workflow-scoped `GITHUB_TOKEN`, which this project intentionally avoids.
 After the package is public, later releases publish new tags without any further visibility change.
-
-## Fictional NeuralDeep benchmark
-
-Run `pctx neuraldeep-benchmark --manifest NEW_DIRECTORY --probe` for one bounded fictional request.
-Omit `--probe` for the fixed corpus and query list. The command creates the new private directory and writes
-`manifest.json` before making requests; it refuses an existing directory. Supply `NEURALDEEP_PRIMARY_KEY`
-through the existing deployment secret mechanism. Results are printed as JSON. The benchmark has no local-model
-comparison or agreed quality thresholds, so its metrics do not establish that the model should be promoted.

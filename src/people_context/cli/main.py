@@ -150,13 +150,6 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command == "neuraldeep-benchmark":
-        if args.db is not None or args.encrypted:
-            parser.error("neuraldeep-benchmark does not accept --db or --encrypted")
-        from people_context.cli.neuraldeep_benchmark import run
-
-        return run(args)
-
     if args.command == "db-path":
         return cmd_db_path(args)
     if args.command == "demo":

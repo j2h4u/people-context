@@ -56,7 +56,9 @@ browser batch review, and M30.3 browser inline edit.
 | `reindex` | Rebuild the active-person FTS index. |
 | `reindex --semantic` | Explicitly obtain the pinned model and atomically rebuild semantic vectors. |
 | `reindex --semantic --profile records-local` | Build the local fact and affiliation search profile. |
-| `reindex --list-semantic-profiles` | List the local profiles and whether they have been built. |
+| `reindex --semantic --profile records-neuraldeep` | Explicitly build the remote profile from current facts and affiliations. |
+| `reindex --repair-semantic-profile records-neuraldeep` | Recompute only the remote profile, replacing it atomically. |
+| `reindex --list-semantic-profiles` | List profile build and remote enablement state. |
 | `reindex --rollback-semantic-profiles` | Remove derived profile tables and restore the previous schema version for an older release. |
 | `relate PERSON... TYPE OTHER [--label TEXT] [--from DATE] [--to DATE]` | Record a relationship from each PERSON to OTHER, e.g. `relate Eli Pat reports_to Dana`. Every name resolves before anything is written; an inverse type such as `manages` is stored in its canonical direction, and repeating a link updates it in place. A self-link or a bad date exits 1. |
 | `relationship-types` | List vocabulary and uncategorized types currently used by active edges. |
@@ -1285,3 +1287,9 @@ Streamable HTTP at `/mcp`; no other bind host is accepted. `--encrypted` applies
 connection as the CLI flag, refusing to start without `PEOPLE_CONTEXT_DB_KEY`. `--tools core` advertises only
 the everyday tools instead of all of them (`--tools all`, the default), cutting the schema tokens re-sent with
 every model request; see [mcp-interface.md](mcp-interface.md#tool-sets).
+
+The NeuralDeep profile requires `PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS=1` and `NEURALDEEP_PRIMARY_KEY`.
+Building or repairing it sends current eligible fact and affiliation text to NeuralDeep; normal writes do not.
+The local profiles are retained. Repair recomputes the complete remote profile and leaves the previous index intact
+if embedding or publication fails. The remote rebuild currently accepts up to 512 records because vectors
+are staged in memory. Run repair after date boundaries when previously future or current records change eligibility.
