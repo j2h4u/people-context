@@ -159,7 +159,7 @@ class RuntimeUseCases:
     list_person_index: ListPersonIndex
     search_people: SearchPeople
     semantic_search: SemanticSearch
-    record_search: Callable[[], RecordSearch]
+    record_search: Callable[[str], RecordSearch]
     remember_person: RememberPerson
     quick_capture: QuickCapture
     edit_person: EditPerson
@@ -386,11 +386,7 @@ def build_runtime(
             MODEL_DIMENSION,
             lambda: SqliteUnitOfWork(conn),
         ),
-        record_search=lambda: RecordSearch(
-            _open_record_profile(conn),
-            SqliteRecordProjectionReader(conn),
-            lambda query: SearchPeople(repo).execute(query, limit=100),
-        ),
+        record_search=lambda profile: _create_record_search(conn, sqlite_repo, profile),
         remember_person=remember_person,
         edit_person=EditPerson(repo, repo, audit, runtime_clock),
         add_alias=AddAlias(repo, repo, audit, runtime_clock),
@@ -525,7 +521,22 @@ def build_runtime(
     )
 
 
-def _open_record_profile(conn: sqlite3.Connection) -> SqliteProfileIndex:
-    if conn.execute("SELECT 1 FROM semantic_profiles WHERE profile = 'records-local'").fetchone() is None:
+def _create_record_search(conn: sqlite3.Connection, repo: SqlitePeopleRepository, profile: str) -> RecordSearch:
+    if conn.execute("SELECT 1 FROM semantic_profiles WHERE profile = ?", (profile,)).fetchone() is None:
         raise LookupError("not_built")
-    return SqliteProfileIndex(conn, "records-local")
+    reader: SqliteRecordProjectionReader
+    if profile == "records-neuraldeep":
+        from people_context.adapters.sqlite.semantic_records import SqliteCurrentRecordProjectionReader
+
+        reader = SqliteCurrentRecordProjectionReader(conn)
+        projection = "records-current-v1"
+    else:
+        reader = SqliteRecordProjectionReader(conn)
+        projection = "records-v1"
+    return RecordSearch(
+        SqliteProfileIndex(conn, profile),
+        reader,
+        lambda query: SearchPeople(repo).execute(query, limit=100),
+        profile,
+        projection,
+    )

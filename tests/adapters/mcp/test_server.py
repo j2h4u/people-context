@@ -1025,3 +1025,66 @@ def test_semantic_records_mcp_and_query_limit(tmp_path: Path, monkeypatch: Any) 
     assert result["results"][0]["best_record"]["id"] == "f"
     assert result["candidates"] is True
     assert oversized["error"] == "query_too_large"
+
+
+@_needs_sqlite_extensions
+def test_remote_records_mcp_is_gated_and_removes_names(tmp_path: Path, monkeypatch: Any) -> None:
+    from people_context.adapters import neuraldeep_settings
+    from people_context.adapters.sqlite.semantic import SqliteProfileIndex
+    from people_context.adapters.sqlite.semantic_records import SqliteCurrentRecordProjectionReader
+
+    path = tmp_path / "remote-records.db"
+    conn = open_db(path)
+    SqlitePeopleRepository(conn).save_person(Person(id="p", canonical_name="Tatiana"))
+    with conn:
+        conn.execute(
+            "INSERT INTO facts (id, person_id, predicate, value, recorded_at, sensitivity, provenance_source) "
+            "VALUES ('f', 'p', 'occupation', 'guide', '2026', 'personal', 'test')"
+        )
+    reader = SqliteCurrentRecordProjectionReader(conn)
+    records = reader.list_records()
+    docs = [SemanticDocument(r.kind, r.entity_id, r.text) for r in records]
+    mapping = {(r.kind, r.entity_id): (r.person_id, r.fingerprint) for r in records}
+    SqliteProfileIndex(conn, "records-neuraldeep").publish(
+        docs,
+        [[1.0, *([0.0] * 1023)]],
+        SemanticIndexMetadata("neuraldeep/e5-large:1024:passage:query", 1024),
+        "records-current-v1",
+        lambda: docs,
+        mapping,
+        lambda: mapping,
+    )
+    conn.close()
+    queries: list[str] = []
+    hide = False
+
+    class Provider:
+        def embed_query(self, query: str) -> list[float]:
+            queries.append(query)
+            if hide:
+                writer = open_db(path)
+                with writer:
+                    writer.execute("UPDATE facts SET sensitivity = 'sensitive' WHERE id = 'f'")
+                writer.close()
+            return [1.0, *([0.0] * 1023)]
+
+    monkeypatch.setattr(neuraldeep_settings, "create_records_provider", Provider)
+    monkeypatch.delenv("PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS", raising=False)
+    server = build_server(db_path=path)
+
+    async def flow(client: Client) -> Any:
+        return (
+            await client.call_tool("semantic_search", {"query": "Tatiana guide", "profile": "records-neuraldeep"})
+        ).structured_content
+
+    assert _run(server, flow)["reason_code"] == "disabled"
+    assert queries == []
+    monkeypatch.setenv("PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS", "1")
+    result = _run(server, flow)
+    assert queries == ["guide"]
+    assert result["remote"] is True
+    assert result["results"][0]["person_id"] == "p"
+    hide = True
+    result = _run(server, flow)
+    assert result["results"] == []
+    assert result["incomplete"] is True

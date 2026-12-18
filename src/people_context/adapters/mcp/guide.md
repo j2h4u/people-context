@@ -850,5 +850,12 @@ After `pctx reindex --semantic --profile records-local`, `semantic_search` accep
 person and include the best matching record and its period. Scores are uncalibrated
 candidates, not confirmed matches. The response marks `incomplete` when the search
 budget is exhausted or local changes are still awaiting indexing. Each query refreshes
-up to 32 changed records locally; no data is sent to a remote provider. Omitting
-`mode` keeps the existing person and interaction search.
+up to 32 changed records locally. Omitting `mode` keeps the existing person and
+interaction search.
+
+When the operator explicitly enables and builds `records-neuraldeep`, passing that
+profile selects remote search. Recognized name words are removed locally before the
+remaining query is sent to NeuralDeep; this is limited name matching, not a guarantee
+that free text contains no personal information. The remote profile is never repaired
+by a search: its `incomplete` flag indicates that a local change requires an explicit
+profile rebuild.

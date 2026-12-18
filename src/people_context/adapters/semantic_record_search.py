@@ -22,10 +22,40 @@ class RecordSearch:
         index: SqliteProfileIndex,
         records: SqliteRecordProjectionReader,
         search_names: Callable[[str], list[ResolutionCandidate]],
+        profile: str = "records-local",
+        projection: str = "records-v1",
     ) -> None:
         self._index = index
         self._records = records
         self._search_names = search_names
+        self._profile = profile
+        self._projection = projection
+
+    def _name_matches(self, query: str) -> tuple[set[str], set[str]]:
+        people: set[str] = set()
+        words: set[str] = set()
+        for word in re.findall(r"\w+", query.casefold()):
+            if len(word) < 3:
+                continue
+            matches = [
+                hit
+                for hit in self._search_names(word)
+                if word in re.findall(r"\w+", " ".join([hit.canonical_name, *hit.aliases]).casefold())
+            ]
+            if len(matches) == 1:
+                people.add(matches[0].person_id)
+                words.add(word)
+        return people, words
+
+    def remote_query(self, query: str) -> str:
+        """Remove recognized person-name words before a remote embedding call."""
+        words: set[str] = set()
+        for word in re.findall(r"\w+", query.casefold()):
+            for hit in self._search_names(word):
+                names = re.findall(r"\w+", " ".join([hit.canonical_name, *hit.aliases]).casefold())
+                if word in names:
+                    words.add(word)
+        return re.sub(r"\w+", lambda match: "" if match.group().casefold() in words else match.group(), query).strip()
 
     async def refresh_pending(self, provider_factory: Callable[[], EmbeddingProvider]) -> None:
         """Refresh at most 32 invalidated records before a search; leave races pending."""
@@ -62,7 +92,14 @@ class RecordSearch:
         self, query: str, vector: list[float], limit: int, expected: SemanticIndexMetadata | None = None
     ) -> dict[str, Any]:
         with SqliteUnitOfWork(self._records.connection):
-            if expected is not None and self._index.get_metadata() != expected:
+            row = self._records.connection.execute(
+                "SELECT projection FROM semantic_profiles WHERE profile = ?", (self._profile,)
+            ).fetchone()
+            if (
+                (expected is not None and self._index.get_metadata() != expected)
+                or row is None
+                or row[0] != self._projection
+            ):
                 return {"status": "not_available", "reason_code": "profile_changed"}
             return self._execute_snapshot(query, vector, limit)
 
@@ -72,17 +109,7 @@ class RecordSearch:
         hits.sort(key=lambda pair: (pair[1].distance, pair[0], pair[1].entity_id))
         incomplete = self._index.is_dirty() or len(hits) >= budget
         grouped: dict[str, dict[str, Any]] = {}
-        matched_names: set[str] = set()
-        for word in re.findall(r"\w+", query.casefold()):
-            if len(word) < 3:
-                continue
-            matches = [
-                hit
-                for hit in self._search_names(word)
-                if word in re.findall(r"\w+", " ".join([hit.canonical_name, *hit.aliases]).casefold())
-            ]
-            if len(matches) == 1:
-                matched_names.add(matches[0].person_id)
+        matched_names, _ = self._name_matches(query)
         for kind, hit in hits[:budget]:
             current = self._records.get_record(kind, hit.entity_id)
             stored = self._index.lookup(kind, hit.entity_id)
@@ -116,8 +143,8 @@ class RecordSearch:
             del item["_name_match"]
         return {
             "status": "ok",
-            "profile": "records-local",
-            "remote": False,
+            "profile": self._profile,
+            "remote": self._profile == "records-neuraldeep",
             "incomplete": incomplete,
             "candidates": True,
             "results": results[:limit],
