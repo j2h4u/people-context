@@ -978,3 +978,50 @@ def test_build_server_logs_to_stderr_not_stdout(tmp_path: Path, capsys: Any) -> 
     assert captured.out == ""
     # The resolved DB path is logged to stderr at startup.
     assert str(db_path) in captured.err
+
+
+@_needs_sqlite_extensions
+def test_semantic_records_mcp_and_query_limit(tmp_path: Path, monkeypatch: Any) -> None:
+    from people_context.adapters.mcp.tools import people as people_tools
+    from people_context.adapters.sqlite.semantic import SqliteProfileIndex
+    from people_context.adapters.sqlite.semantic_records import SqliteRecordProjectionReader
+
+    class Provider:
+        def embed(self, texts: list[str]) -> list[list[float]]:
+            return [[1.0, *([0.0] * 255)] for _ in texts]
+
+    path = tmp_path / "records.db"
+    conn = open_db(path)
+    repo = SqlitePeopleRepository(conn)
+    repo.save_person(Person(id="p", canonical_name="Tatiana"))
+    with conn:
+        conn.execute(
+            "INSERT INTO facts (id, person_id, predicate, value, recorded_at, sensitivity, provenance_source) "
+            "VALUES ('f', 'p', 'occupation', 'guide', '2026', 'personal', 'test')"
+        )
+    reader = SqliteRecordProjectionReader(conn)
+    records = reader.list_records()
+    docs = [SemanticDocument(r.kind, r.entity_id, r.text) for r in records]
+    mapping = {(r.kind, r.entity_id): (r.person_id, r.fingerprint) for r in records}
+    SqliteProfileIndex(conn, "records-local").publish(
+        docs,
+        [[1.0, *([0.0] * 255)]],
+        SemanticIndexMetadata(MODEL_ID, 256),
+        "records-v1",
+        lambda: docs,
+        mapping,
+        lambda: mapping,
+    )
+    conn.close()
+    monkeypatch.setattr(people_tools, "create_local_embedding_provider", Provider)
+    server = build_server(db_path=path)
+
+    async def flow(client: Client) -> Any:
+        result = await client.call_tool("semantic_search", {"query": "guide", "mode": "records"})
+        oversized = await client.call_tool("semantic_search", {"query": "x" * 8193, "mode": "records"})
+        return result.structured_content, oversized.structured_content
+
+    result, oversized = _run(server, flow)
+    assert result["results"][0]["best_record"]["id"] == "f"
+    assert result["candidates"] is True
+    assert oversized["error"] == "query_too_large"

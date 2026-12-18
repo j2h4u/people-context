@@ -385,7 +385,7 @@ def build_runtime(
             MODEL_DIMENSION,
         ),
         record_search=lambda: RecordSearch(
-            SqliteProfileIndex(conn, "records-local"),
+            _open_record_profile(conn),
             SqliteRecordProjectionReader(conn),
             lambda query: SearchPeople(repo).execute(query, limit=100),
         ),
@@ -521,3 +521,9 @@ def build_runtime(
         semantic_documents=semantic_documents,
         use_cases=use_cases,
     )
+
+
+def _open_record_profile(conn: sqlite3.Connection) -> SqliteProfileIndex:
+    if conn.execute("SELECT 1 FROM semantic_profiles WHERE profile = 'records-local'").fetchone() is None:
+        raise LookupError("not_built")
+    return SqliteProfileIndex(conn, "records-local")

@@ -152,7 +152,10 @@ def register(mcp: MCPServer, deps: RuntimeUseCases) -> None:
                     return (await deps.semantic_search.execute_async(query, kinds=kinds, limit=limit)).model_dump(
                         mode="json"
                     )
-                search = deps.record_search()
+                try:
+                    search = deps.record_search()
+                except LookupError:
+                    return {"status": "not_available", "reason_code": "not_built"}
                 metadata = search._index.get_metadata()
                 if metadata is None:
                     return {"status": "not_available", "reason_code": "not_built"}
