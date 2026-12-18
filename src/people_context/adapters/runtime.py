@@ -23,6 +23,7 @@ from people_context.adapters.semantic_indexing import (
     IndexingRecordStore,
     create_local_semantic_updater,
 )
+from people_context.adapters.semantic_record_search import RecordSearch
 from people_context.adapters.sqlite.audit_log import SqliteAuditLog
 from people_context.adapters.sqlite.bootstrap_restore import SqliteBootstrapRestorer
 from people_context.adapters.sqlite.bundle_reader import SqliteBundleReader
@@ -47,11 +48,13 @@ from people_context.adapters.sqlite.relationship_store import SqliteRelationship
 from people_context.adapters.sqlite.relationship_vocabulary import SqliteRelationshipVocabularyStore
 from people_context.adapters.sqlite.repository import SqlitePeopleRepository
 from people_context.adapters.sqlite.semantic import (
+    SqliteProfileIndex,
     SqliteSemanticDocumentReader,
     SqliteSemanticEntityReader,
     SqliteSemanticMetadataReader,
     open_sqlite_vector_index,
 )
+from people_context.adapters.sqlite.semantic_records import SqliteRecordProjectionReader
 from people_context.adapters.sqlite.source_store import SqliteImportSourceStore
 from people_context.adapters.sqlite.stats_reader import SqliteStatsReader
 from people_context.adapters.sqlite.timeline_reader import SqlitePersonTimelineReader
@@ -155,6 +158,7 @@ class RuntimeUseCases:
     list_person_index: ListPersonIndex
     search_people: SearchPeople
     semantic_search: SemanticSearch
+    record_search: Callable[[], RecordSearch]
     remember_person: RememberPerson
     quick_capture: QuickCapture
     edit_person: EditPerson
@@ -379,6 +383,11 @@ def build_runtime(
             lambda: open_sqlite_vector_index(conn),
             MODEL_ID,
             MODEL_DIMENSION,
+        ),
+        record_search=lambda: RecordSearch(
+            SqliteProfileIndex(conn, "records-local"),
+            SqliteRecordProjectionReader(conn),
+            lambda query: SearchPeople(repo).execute(query, limit=100),
         ),
         remember_person=remember_person,
         edit_person=EditPerson(repo, repo, audit, runtime_clock),

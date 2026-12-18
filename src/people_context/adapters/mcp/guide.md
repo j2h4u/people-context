@@ -842,3 +842,13 @@ it produces all five outcomes:
   would start at `"2026-03"`, stated as a month — never on a 1 March nobody wrote down;
 - and her Harbour Data Trust board role is not mentioned anywhere in the new document. That is
   silence, not an ending: no proposal, and the affiliation stands exactly as it is.
+
+### Semantic search over records
+
+After `pctx reindex --semantic --profile records-local`, `semantic_search` accepts
+`mode="records"` to search visible facts and affiliations. Results group matches by
+person and include the best matching record and its period. Scores are uncalibrated
+candidates, not confirmed matches. The response marks `incomplete` when the search
+budget is exhausted or local changes are still awaiting indexing. Each query refreshes
+up to 32 changed records locally; no data is sent to a remote provider. Omitting
+`mode` keeps the existing person and interaction search.

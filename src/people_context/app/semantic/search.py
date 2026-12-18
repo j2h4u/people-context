@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import Literal
 
@@ -86,11 +87,29 @@ class SemanticSearch:
         self._current_model_id = current_model_id
         self._current_dimension = current_dimension
 
+    async def execute_async(self, query: str, kinds: list[str] | None = None, limit: int = 10) -> SemanticSearchResult:
+        selected = kinds if kinds is not None else ["person", "interaction"]
+        self._validate(query, selected, limit)
+        metadata = self._metadata.get_metadata()
+        if (
+            metadata is None
+            or metadata.model_id != self._current_model_id
+            or metadata.dimension != self._current_dimension
+        ):
+            return self.execute(query, kinds, limit)
+        try:
+            vector = await asyncio.to_thread(lambda: self._provider_factory().embed([query.strip()])[0])
+        except Exception as exc:  # noqa: BLE001 - optional model failure is a result state
+            return SemanticSearchNotAvailable(reason=str(exc) or exc.__class__.__name__)
+        return self.execute(query, kinds, limit, vector=vector)
+
     def execute(
         self,
         query: str,
         kinds: list[str] | None = None,
         limit: int = 10,
+        *,
+        vector: list[float] | None = None,
     ) -> SemanticSearchResult:
         selected_kinds = kinds if kinds is not None else ["person", "interaction"]
         self._validate(query, selected_kinds, limit)
@@ -105,8 +124,8 @@ class SemanticSearch:
             )
         try:
             index = self._index_factory()
-            provider = self._provider_factory()
-            vector = provider.embed([query.strip()])[0]
+            if vector is None:
+                vector = self._provider_factory().embed([query.strip()])[0]
             if len(vector) != self._current_dimension:
                 raise ValueError("embedding provider returned an unexpected vector dimension")
             hits = [hit for kind in selected_kinds for hit in self._search_kind(index, vector, kind, limit)]
