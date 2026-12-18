@@ -192,3 +192,35 @@ def test_legacy_unrelated_fact_id_does_not_delete_person_vector() -> None:
         "VALUES ('same', 'p', 'key', 'value', 'now', 'source')"
     )
     assert conn.execute("SELECT count(*) FROM semantic_vectors").fetchone()[0] == 1
+
+
+def test_unrelated_changes_leave_record_profile_clean() -> None:
+    conn = open_db(":memory:")
+    try:
+        _load_sqlite_vec(conn)
+    except RuntimeError:
+        pytest.skip("sqlite-vec not installed")
+    table = "semantic_profile_" + "e" * 64
+    conn.execute(
+        f"CREATE VIRTUAL TABLE {table} USING vec0(entity_id TEXT PRIMARY KEY, "
+        "kind TEXT PARTITION KEY, embedding FLOAT[3])"
+    )
+    conn.execute(
+        "INSERT INTO semantic_profiles (profile, table_name, model_id, dimension, projection) "
+        "VALUES ('records', ?, 'm', 3, 'records-v1')",
+        (table,),
+    )
+    install_profile_triggers(conn, table)
+    conn.execute(
+        "INSERT INTO persons (id, canonical_name, canonical_name_normalized, created_at, updated_at) "
+        "VALUES ('p', 'name', 'name', 'now', 'now')"
+    )
+    conn.execute(
+        "INSERT INTO interactions (id, summary, occurred_at, provenance_source) VALUES ('i', 'text', 'now', 'source')"
+    )
+    conn.execute(
+        "INSERT INTO aliases (id, person_id, value, value_normalized, kind) "
+        "VALUES ('a', 'p', 'alias', 'alias', 'other')"
+    )
+    assert conn.execute("SELECT dirty FROM semantic_profiles WHERE profile='records'").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM semantic_profile_pending").fetchone()[0] == 0

@@ -56,7 +56,13 @@ def _install_triggers(conn: sqlite3.Connection, table: str, *, registered: bool)
         for event, rows in (("INSERT", ("NEW",)), ("UPDATE", ("OLD", "NEW")), ("DELETE", ("OLD",))):
             name = f"{table}_{source}_{event.lower()}"
             where = " OR ".join(p.format(row=row) for row in rows for p in predicates)
-            dirty = f"UPDATE semantic_profiles SET dirty = 1 WHERE table_name = '{table}'; " if registered else ""
+            dirty = (
+                f"UPDATE semantic_profiles SET dirty = 1 WHERE table_name = '{table}' "
+                "AND (projection != 'records-v1' OR EXISTS "
+                "(SELECT 1 FROM semantic_profile_pending WHERE profile = semantic_profiles.profile)); "
+                if registered
+                else ""
+            )
             enqueue = ""
             if registered:
                 for row in rows:
@@ -71,7 +77,7 @@ def _install_triggers(conn: sqlite3.Connection, table: str, *, registered: bool)
             conn.execute(
                 f"CREATE TRIGGER IF NOT EXISTS {name} BEFORE {event} ON {source} BEGIN "
                 f"DELETE FROM {table} WHERE {where}; "
-                f"{dirty}{enqueue}END"
+                f"{enqueue}{dirty}END"
             )
 
 
