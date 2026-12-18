@@ -16,7 +16,12 @@ from people_context.adapters.model2vec_embeddings import (
     semantic_cache_dir,
 )
 from people_context.adapters.runtime import ApplicationRuntime
-from people_context.adapters.sqlite.semantic import create_sqlite_vector_index
+from people_context.adapters.sqlite.semantic import (
+    SqliteProfileIndex,
+    create_sqlite_vector_index,
+    rollback_semantic_profiles,
+)
+from people_context.adapters.sqlite.semantic_records import SqliteRecordProjectionReader
 from people_context.app.context import CountEntry, StatsReport, render_stats_json
 from people_context.app.records import (
     CliAction,
@@ -29,6 +34,7 @@ from people_context.app.semantic import ReindexSemantic
 from people_context.app.sync import WatchChangelogError
 from people_context.config import EXPORT_ENV, SENSITIVE_CONTEXT_ENV, process_elevation_enabled
 from people_context.ports.changelog import ChangelogEntry
+from people_context.ports.semantic import EmbeddingProvider, SemanticDocument, SemanticIndexMetadata
 from people_context.ports.stats import STORAGE_FILE
 
 WATCH_DISCLOSURE_WARNING = (
@@ -242,6 +248,22 @@ def _render_gate(enabled: bool) -> str:
 
 def cmd_reindex(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     """Rebuild full-text and optionally semantic indexes."""
+    if getattr(args, "list_semantic_profiles", False):
+        from people_context.adapters.sqlite.semantic import read_semantic_metadata
+
+        legacy = read_semantic_metadata(runtime.conn)
+        row = runtime.conn.execute(
+            "SELECT model_id, dimension FROM semantic_profiles WHERE profile = 'records-local'"
+        ).fetchone()
+        records = SemanticIndexMetadata(row[0], row[1]) if row else None
+        for name, metadata in (("legacy", legacy), ("records-local", records)):
+            identity = f"{metadata.model_id} ({metadata.dimension} dimensions)" if metadata else "not built"
+            print(f"{name}: {identity}; local")
+        return 0
+    if getattr(args, "rollback_semantic_profiles", False):
+        rollback_semantic_profiles(runtime.conn)
+        print("Removed derived semantic profiles and restored the previous schema version.")
+        return 0
     result = runtime.use_cases.reindex_people.execute()
     print(f"Reindexed {result.people} people and {result.names} names.")
     if not args.semantic:
@@ -252,6 +274,8 @@ def cmd_reindex(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
     print(f"Cache directory: {semantic_cache_dir()}")
     try:
         provider = download_embedding_provider()
+        if getattr(args, "profile", "legacy") == "records-local":
+            return _reindex_records(runtime, provider)
         semantic_result = ReindexSemantic(
             runtime.semantic_documents,
             provider,
@@ -265,4 +289,38 @@ def cmd_reindex(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
         f"({semantic_result.people} people, {semantic_result.interactions} interactions) "
         f"with {semantic_result.model_id}."
     )
+    return 0
+
+
+def _reindex_records(runtime: ApplicationRuntime, provider: EmbeddingProvider) -> int:
+    reader = SqliteRecordProjectionReader(runtime.conn)
+    records = reader.list_records()
+    documents = [SemanticDocument(record.kind, record.entity_id, record.text) for record in records]
+    mapping = {(record.kind, record.entity_id): (record.person_id, record.fingerprint) for record in records}
+
+    def current_documents() -> list[SemanticDocument]:
+        return [SemanticDocument(record.kind, record.entity_id, record.text) for record in reader.list_records()]
+
+    def current_records() -> dict[tuple[str, str], tuple[str, str]]:
+        return {
+            (record.kind, record.entity_id): (record.person_id, record.fingerprint) for record in reader.list_records()
+        }
+
+    if sum(len(document.text.encode("utf-8")) for document in documents) > 16 * 1024 * 1024:
+        raise ValueError("semantic rebuild exceeds the input size limit")
+    if len(documents) * provider.dimension * 32 > 16 * 1024 * 1024:
+        raise ValueError("semantic rebuild exceeds the vector staging limit")
+    vectors = []
+    for start in range(0, len(documents), 64):
+        vectors.extend(provider.embed([document.text for document in documents[start : start + 64]]))
+    SqliteProfileIndex(runtime.conn, "records-local").publish(
+        documents,
+        vectors,
+        SemanticIndexMetadata(provider.model_id, provider.dimension),
+        "records-v1",
+        current_documents,
+        mapping,
+        current_records,
+    )
+    print(f"Reindexed {len(documents)} semantic records with {provider.model_id}.")
     return 0

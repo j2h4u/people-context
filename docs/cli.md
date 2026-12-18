@@ -55,6 +55,9 @@ browser batch review, and M30.3 browser inline edit.
 | `watch [--interval S] [--from-start]` | Follow the local changelog as JSON lines until interrupted. |
 | `reindex` | Rebuild the active-person FTS index. |
 | `reindex --semantic` | Explicitly obtain the pinned model and atomically rebuild semantic vectors. |
+| `reindex --semantic --profile records-local` | Build the local fact and affiliation search profile. |
+| `reindex --list-semantic-profiles` | List the local profiles and whether they have been built. |
+| `reindex --rollback-semantic-profiles` | Remove derived profile tables and restore the previous schema version for an older release. |
 | `relate PERSON... TYPE OTHER [--label TEXT] [--from DATE] [--to DATE]` | Record a relationship from each PERSON to OTHER, e.g. `relate Eli Pat reports_to Dana`. Every name resolves before anything is written; an inverse type such as `manages` is stored in its canonical direction, and repeating a link updates it in place. A self-link or a bad date exits 1. |
 | `relationship-types` | List vocabulary and uncategorized types currently used by active edges. |
 | `relationship-types add ...` | Add portable custom vocabulary (add-only in v1). |
