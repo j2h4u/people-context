@@ -49,12 +49,15 @@ class RecordSearch:
 
     def remote_query(self, query: str) -> str:
         """Remove recognized person-name words before a remote embedding call."""
-        words: set[str] = set()
-        for word in re.findall(r"\w+", query.casefold()):
-            for hit in self._search_names(word):
-                names = re.findall(r"\w+", " ".join([hit.canonical_name, *hit.aliases]).casefold())
-                if word in names:
-                    words.add(word)
+        rows = self._records.connection.execute(
+            "SELECT canonical_name, preferred_name, given_name, family_name FROM persons WHERE deleted_at IS NULL"
+        )
+        words = {word for row in rows for value in row if value for word in re.findall(r"\w+", value.casefold())}
+        aliases = self._records.connection.execute(
+            "SELECT a.value FROM aliases a JOIN persons p ON p.id = a.person_id WHERE p.deleted_at IS NULL"
+        )
+        for row in aliases:
+            words.update(re.findall(r"\w+", row[0].casefold()))
         return re.sub(r"\w+", lambda match: "" if match.group().casefold() in words else match.group(), query).strip()
 
     async def refresh_pending(self, provider_factory: Callable[[], EmbeddingProvider]) -> None:
@@ -108,6 +111,20 @@ class RecordSearch:
         hits = [(kind, hit) for kind in ("fact", "affiliation") for hit in self._index.search(kind, vector, budget)]
         hits.sort(key=lambda pair: (pair[1].distance, pair[0], pair[1].entity_id))
         incomplete = self._index.is_dirty() or len(hits) >= budget
+        if self._profile == "records-neuraldeep":
+            conn = self._records.connection
+            records = self._records.list_records()
+            current_projection = {
+                (record.kind, record.entity_id, record.person_id, record.fingerprint) for record in records
+            }
+            published = {
+                tuple(row)
+                for row in conn.execute(
+                    "SELECT kind, entity_id, person_id, fingerprint FROM semantic_profile_records WHERE profile = ?",
+                    (self._profile,),
+                )
+            }
+            incomplete = incomplete or current_projection != published
         grouped: dict[str, dict[str, Any]] = {}
         matched_names, _ = self._name_matches(query)
         for kind, hit in hits[:budget]:
