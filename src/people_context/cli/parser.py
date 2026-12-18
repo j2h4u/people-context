@@ -190,6 +190,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    benchmark = subparsers.add_parser(
+        "neuraldeep-benchmark", help="Benchmark frozen fictional records using NeuralDeep."
+    )
+    benchmark.add_argument(
+        "--manifest", required=True, help="New directory for the benchmark manifest, created before requests."
+    )
+    benchmark.add_argument("--probe", action="store_true", help="Send exactly one fictional passage.")
+
     db_path = subparsers.add_parser("db-path", help="Print the resolved database path.")
     db_path.add_argument("-v", "--verbose", action="store_true", help="Show the full resolution trace.")
 
