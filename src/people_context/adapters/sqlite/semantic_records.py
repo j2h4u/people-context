@@ -77,6 +77,8 @@ def _contact_fact(text: str) -> bool:
     value = value.strip()
     if predicate.strip().casefold() in {
         "email", "e-mail", "phone", "telephone", "mobile", "website", "url", "contact",
+        "address", "telegram", "whatsapp", "signal", "skype", "instagram",
+        "адрес", "телеграм", "ватсап",
         "электронная почта", "почта", "телефон", "мобильный", "сайт",
     }:
         return True

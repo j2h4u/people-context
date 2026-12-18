@@ -138,6 +138,9 @@ def test_remote_projection_excludes_contact_facts_but_local_keeps_them() -> None
             ("email", "address", "person@example.com"),
             ("phone", "phone", "+7 777 123 45 67"),
             ("site", "profile", "https://example.com/person"),
+            ("telegram", "telegram", "@example"),
+            ("whatsapp", "WhatsApp", "private handle"),
+            ("address", "address", "123 Example Street"),
             ("ordinary", "profession", "teacher"),
         ]:
             conn.execute(
@@ -146,4 +149,4 @@ def test_remote_projection_excludes_contact_facts_but_local_keeps_them() -> None
                 (record_id, predicate, value),
             )
     assert {r.entity_id for r in SqliteCurrentRecordProjectionReader(conn).list_records()} == {"ordinary"}
-    assert len(SqliteRecordProjectionReader(conn).list_records()) == 4
+    assert len(SqliteRecordProjectionReader(conn).list_records()) == 7
