@@ -95,3 +95,16 @@ def test_cli_and_use_case_emit_byte_equivalent_payload_with_fixed_clock(capsys) 
         ctx.close()
 
     assert capsys.readouterr().out == expected
+
+
+def test_export_omits_local_semantic_preferences() -> None:
+    conn = open_db(":memory:")
+    preferences = SqlitePreferencesStore(conn)
+    preferences.set("semantic_embedding_model_id", "old")
+    preferences.set("semantic_embedding_dimension", 256)
+    preferences.set("communication_philosophy", "ordinary")
+
+    snapshot = ExportData(SqliteExportReader(conn), _Clock()).execute()
+
+    assert [row["key"] for row in snapshot.user_preferences] == ["communication_philosophy"]
+    conn.close()

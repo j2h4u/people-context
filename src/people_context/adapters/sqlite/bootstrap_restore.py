@@ -184,17 +184,26 @@ class SqliteBootstrapRestorer:
         extension that defines it is not loaded on this connection, refuse rather than
         assume it is empty.
         """
-        exists = self._conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-            (_VECTOR_TABLE,),
-        ).fetchone()
-        if exists is None:
-            return []
-        try:
-            count = self._count(_VECTOR_TABLE)
-        except self._conn.OperationalError:
-            return [f"{_VECTOR_TABLE}: present but unreadable on this connection"]
-        return [f"{_VECTOR_TABLE}: {count} row(s)"] if count else []
+        tables = self._conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND "
+            "(name = 'semantic_vectors' OR (name GLOB 'semantic_profile_*' AND sql LIKE 'CREATE VIRTUAL TABLE%'))"
+        ).fetchall()
+        details = []
+        for row in tables:
+            name = row[0]
+            try:
+                count = self._conn.execute('SELECT COUNT(*) FROM "' + name.replace('"', '""') + '"').fetchone()[0]
+            except self._conn.OperationalError:
+                details.append(f"{name}: present but unreadable on this connection")
+                continue
+            if count:
+                details.append(f"{name}: {count} row(s)")
+        for name in ("semantic_profiles", "semantic_profile_records"):
+            if self._conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone():
+                count = self._count(name)
+                if count:
+                    details.append(f"{name}: {count} row(s)")
+        return details
 
     def _reject_device_collision(self, document: SyncBundleDocument, local_device_id: str) -> None:
         """Never retire or overwrite the destination's own identity."""
@@ -536,6 +545,7 @@ class SqliteBootstrapRestorer:
             (
                 (row.key, json.dumps(row.value, ensure_ascii=False, sort_keys=True), row.updated_at.isoformat())
                 for row in snapshot.user_preferences
+                if row.key not in ("semantic_embedding_model_id", "semantic_embedding_dimension")
             ),
         )
         self._insert_many(
@@ -826,7 +836,10 @@ def _outcome(
         traits=len(snapshot.traits),
         interactions=len(snapshot.interactions),
         reminders=len(snapshot.reminders),
-        user_preferences=len(snapshot.user_preferences),
+        user_preferences=sum(
+            row.key not in ("semantic_embedding_model_id", "semantic_embedding_dimension")
+            for row in snapshot.user_preferences
+        ),
         audit_entries=len(snapshot.audit_log),
         relationship_types=relationship_types,
         relationship_synonyms=relationship_synonyms,
