@@ -527,15 +527,8 @@ def build_runtime(
 def _create_record_search(conn: sqlite3.Connection, repo: SqlitePeopleRepository, profile: str) -> RecordSearch:
     if conn.execute("SELECT 1 FROM semantic_profiles WHERE profile = ?", (profile,)).fetchone() is None:
         raise LookupError("not_built")
-    reader: SqliteRecordProjectionReader
-    if profile == "records-neuraldeep":
-        from people_context.adapters.sqlite.semantic_records import SqliteCurrentRecordProjectionReader
-
-        reader = SqliteCurrentRecordProjectionReader(conn)
-        projection = "records-current-v1"
-    else:
-        reader = SqliteRecordProjectionReader(conn)
-        projection = "records-v1"
+    reader = SqliteRecordProjectionReader(conn)
+    projection = "records-v2"
     return RecordSearch(
         SqliteProfileIndex(conn, profile),
         reader,

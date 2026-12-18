@@ -23,7 +23,7 @@ class RecordSearch:
         records: SqliteRecordProjectionReader,
         search_names: Callable[[str], list[ResolutionCandidate]],
         profile: str = "records-local",
-        projection: str = "records-v1",
+        projection: str = "records-v2",
     ) -> None:
         self._index = index
         self._records = records
@@ -86,7 +86,7 @@ class RecordSearch:
                     record.fingerprint if record else None,
                     current_identity,
                     metadata,
-                    "records-v1",
+                    self._projection,
                 )
             except ValueError:
                 continue
@@ -108,7 +108,21 @@ class RecordSearch:
 
     def _execute_snapshot(self, query: str, vector: list[float], limit: int) -> dict[str, Any]:
         budget = min(10 * limit, 1000)
-        hits = [(kind, hit) for kind in ("fact", "affiliation") for hit in self._index.search(kind, vector, budget)]
+        hits = [
+            (kind, hit)
+            for kind in (
+                "summary",
+                "fact",
+                "affiliation",
+                "education",
+                "membership",
+                "interaction",
+                "relationship",
+                "trait",
+                "observation",
+            )
+            for hit in self._index.search(kind, vector, budget)
+        ]
         hits.sort(key=lambda pair: (pair[1].distance, pair[0], pair[1].entity_id))
         incomplete = self._index.is_dirty() or len(hits) >= budget
         if self._profile == "records-neuraldeep":

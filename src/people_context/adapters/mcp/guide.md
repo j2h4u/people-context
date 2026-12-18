@@ -868,8 +868,10 @@ it produces all five outcomes:
 ### Semantic search over records
 
 After `pctx reindex --semantic --profile records-local`, `semantic_search` accepts
-`mode="records"` to search visible facts and affiliations. Results group matches by
-person and include the best matching record and its period. Scores are uncalibrated
+`mode="records"` to search visible summaries, facts, roles, education, memberships,
+interactions, relationships, traits, and observations. Dates are not sent in embedding
+text; historical matches include their recorded period in the result. Results group
+matches by person and include the best matching record. Scores are uncalibrated
 candidates, not confirmed matches. The response marks `incomplete` when the search
 budget is exhausted or local changes are still awaiting indexing. Each query refreshes
 up to 32 changed records locally. Omitting `mode` keeps the existing person and
@@ -880,4 +882,5 @@ profile selects remote search. Recognized name words are removed locally before 
 remaining query is sent to NeuralDeep; this is limited name matching, not a guarantee
 that free text contains no personal information. The remote profile is never repaired
 by a search: its `incomplete` flag indicates that a local change requires an explicit
-profile rebuild.
+profile rebuild. Both record profiles use the same fields and visibility rules; rebuild
+older profiles before searching them.

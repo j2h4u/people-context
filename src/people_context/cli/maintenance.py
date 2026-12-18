@@ -7,6 +7,7 @@ import json
 import os
 import shlex
 import sys
+from collections.abc import Sequence
 
 from people_context.adapters.runtime import ApplicationRuntime
 from people_context.adapters.sqlite.semantic import (
@@ -327,13 +328,7 @@ def cmd_reindex(runtime: ApplicationRuntime, args: argparse.Namespace) -> int:
 def _reindex_records(
     runtime: ApplicationRuntime, provider: EmbeddingProvider | None, *, profile: str = "records-local"
 ) -> int:
-    reader: SqliteRecordProjectionReader
-    if profile == "records-neuraldeep":
-        from people_context.adapters.sqlite.semantic_records import SqliteCurrentRecordProjectionReader
-
-        reader = SqliteCurrentRecordProjectionReader(runtime.conn)
-    else:
-        reader = SqliteRecordProjectionReader(runtime.conn)
+    reader = SqliteRecordProjectionReader(runtime.conn)
     records = reader.list_records()
     documents = [SemanticDocument(record.kind, record.entity_id, record.text) for record in records]
     mapping = {(record.kind, record.entity_id): (record.person_id, record.fingerprint) for record in records}
@@ -349,26 +344,34 @@ def _reindex_records(
     if sum(len(document.text.encode("utf-8")) for document in documents) > 16 * 1024 * 1024:
         raise ValueError("semantic rebuild exceeds the input size limit")
     dimension = 1024 if profile == "records-neuraldeep" else provider.dimension if provider else 0
-    if len(documents) * dimension * 32 > 16 * 1024 * 1024:
-        print("Semantic rebuild exceeds the vector staging limit (512 records for NeuralDeep).", file=sys.stderr)
+    bytes_per_vector = dimension * 4 + 128 if profile == "records-neuraldeep" else dimension * 32
+    if len(documents) * bytes_per_vector + 128 * 1024 > 16 * 1024 * 1024:
+        print("Semantic rebuild exceeds the vector staging limit.", file=sys.stderr)
         return 1
     index = SqliteProfileIndex(runtime.conn, profile)
-    if provider is None:
+    vectors: Sequence[Sequence[float]]
+    if profile == "records-neuraldeep":
         from people_context.adapters.neuraldeep_settings import create_records_provider
 
-        provider = create_records_provider()
-    vectors = []
-    batch_size = max(len(documents), 1) if profile == "records-neuraldeep" else 64
-    for start in range(0, len(documents), batch_size):
-        vectors.extend(provider.embed([document.text for document in documents[start : start + batch_size]]))
+        remote_provider = create_records_provider()
+        vectors = remote_provider.embed_packed([document.text for document in documents])
+        metadata = SemanticIndexMetadata(remote_provider.model_id, remote_provider.dimension)
+    else:
+        if provider is None:
+            raise ValueError("local embedding provider is missing")
+        local_vectors: list[list[float]] = []
+        for start in range(0, len(documents), 64):
+            local_vectors.extend(provider.embed([document.text for document in documents[start : start + 64]]))
+        vectors = local_vectors
+        metadata = SemanticIndexMetadata(provider.model_id, provider.dimension)
     index.publish(
         documents,
         vectors,
-        SemanticIndexMetadata(provider.model_id, provider.dimension),
-        "records-current-v1" if profile == "records-neuraldeep" else "records-v1",
+        metadata,
+        "records-v2",
         current_documents,
         mapping,
         current_records,
     )
-    print(f"Reindexed {len(documents)} semantic records with {provider.model_id}.")
+    print(f"Reindexed {len(documents)} semantic records with {metadata.model_id}.")
     return 0

@@ -207,7 +207,11 @@ def register(mcp: MCPServer, deps: RuntimeUseCases) -> None:
                     "SELECT projection FROM semantic_profiles WHERE profile = ?", (selected_profile,)
                 ).fetchone()
                 if row is None or row[0] != search._projection:
-                    return {"status": "not_available", "reason_code": "projection_mismatch"}
+                    return {
+                        "status": "not_available",
+                        "reason_code": "projection_mismatch",
+                        "retry": f"pctx reindex --semantic --profile {selected_profile}",
+                    }
                 if remote:
                     from people_context.adapters.neuraldeep_settings import create_records_provider
 

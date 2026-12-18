@@ -11,7 +11,7 @@ class FakeProvider:
     model_id = "fake"
     dimension = 3
 
-    def embed(self, texts):
+    def embed_packed(self, texts):
         return [[1.0, 0.0, 0.0] for _ in texts]
 
 
@@ -32,7 +32,7 @@ def test_remote_rebuild_and_repair_are_explicit(tmp_path: Path, monkeypatch, arg
     try:
         assert (
             conn.execute("SELECT projection FROM semantic_profiles WHERE profile = 'records-neuraldeep'").fetchone()[0]
-            == "records-current-v1"
+            == "records-v2"
         )
     finally:
         conn.close()
@@ -53,14 +53,14 @@ def test_failed_remote_rebuild_keeps_published_profile(tmp_path, monkeypatch):
     db = tmp_path / "people.db"
     open_db(db).close()
     record = RecordProjection("fact", "f1", "p1", "fictional", None, None)
-    monkeypatch.setattr(semantic_records.SqliteCurrentRecordProjectionReader, "list_records", lambda self: [record])
+    monkeypatch.setattr(semantic_records.SqliteRecordProjectionReader, "list_records", lambda self: [record])
     monkeypatch.setenv("PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS", "1")
     monkeypatch.setattr(neuraldeep_settings, "create_records_provider", lambda: FakeProvider())
     args = ["--db", str(db), "reindex", "--semantic", "--profile", "records-neuraldeep"]
     assert main(args) == 0
 
     class FailingProvider(FakeProvider):
-        def embed(self, texts):
+        def embed_packed(self, texts):
             raise RuntimeError("secret content")
 
     monkeypatch.setattr(neuraldeep_settings, "create_records_provider", lambda: FailingProvider())
@@ -96,3 +96,24 @@ def test_missing_vector_extension_refuses_before_provider(tmp_path, monkeypatch)
     monkeypatch.setattr(maintenance, "SqliteProfileIndex", fail_index)
     assert main(["--db", str(db), "reindex", "--semantic", "--profile", "records-neuraldeep"]) == 1
     assert calls == []
+
+
+def test_remote_rebuild_sends_history_text_without_dates(tmp_path, monkeypatch):
+    from people_context.adapters.sqlite import semantic_records
+    from people_context.app.semantic.record_projection import RecordProjection
+
+    db = tmp_path / "history.db"
+    open_db(db).close()
+    record = RecordProjection("affiliation", "role", "p", "engineer: old company", "2010", "2018")
+    monkeypatch.setattr(semantic_records.SqliteRecordProjectionReader, "list_records", lambda self: [record])
+    monkeypatch.setenv("PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS", "1")
+    sent = []
+
+    class CapturingProvider(FakeProvider):
+        def embed_packed(self, texts):
+            sent.extend(texts)
+            return super().embed_packed(texts)
+
+    monkeypatch.setattr(neuraldeep_settings, "create_records_provider", CapturingProvider)
+    assert main(["--db", str(db), "reindex", "--semantic", "--profile", "records-neuraldeep"]) == 0
+    assert sent == ["engineer: old company"]

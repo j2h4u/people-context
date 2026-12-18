@@ -991,7 +991,7 @@ def test_semantic_records_mcp_and_query_limit(tmp_path: Path, monkeypatch: Any) 
 
     class Provider:
         def embed(self, texts: list[str]) -> list[list[float]]:
-            return [[1.0, *([0.0] * 255)] for _ in texts]
+            return [[0.0, 1.0, *([0.0] * 254)] if "former" in text else [1.0, *([0.0] * 255)] for text in texts]
 
     path = tmp_path / "records.db"
     conn = open_db(path)
@@ -1002,15 +1002,21 @@ def test_semantic_records_mcp_and_query_limit(tmp_path: Path, monkeypatch: Any) 
             "INSERT INTO facts (id, person_id, predicate, value, recorded_at, sensitivity, provenance_source) "
             "VALUES ('f', 'p', 'occupation', 'guide', '2026', 'personal', 'test')"
         )
+        conn.execute("INSERT INTO organizations (id, name) VALUES ('org', 'Old Company')")
+        conn.execute(
+            "INSERT INTO affiliations (id, person_id, org_id, role, valid_from, valid_to, "
+            "provenance_source, created_at) "
+            "VALUES ('role', 'p', 'org', 'engineer', '2010-01-01', '2018-12-31', 'test', '2026')"
+        )
     reader = SqliteRecordProjectionReader(conn)
     records = reader.list_records()
     docs = [SemanticDocument(r.kind, r.entity_id, r.text) for r in records]
     mapping = {(r.kind, r.entity_id): (r.person_id, r.fingerprint) for r in records}
     SqliteProfileIndex(conn, "records-local").publish(
         docs,
-        [[1.0, *([0.0] * 255)]],
+        [[0.0, 1.0, *([0.0] * 254)] if doc.kind == "affiliation" else [1.0, *([0.0] * 255)] for doc in docs],
         SemanticIndexMetadata(MODEL_ID, 256),
-        "records-v1",
+        "records-v2",
         lambda: docs,
         mapping,
         lambda: mapping,
@@ -1022,12 +1028,22 @@ def test_semantic_records_mcp_and_query_limit(tmp_path: Path, monkeypatch: Any) 
     async def flow(client: Client) -> Any:
         result = await client.call_tool("semantic_search", {"query": "guide", "mode": "records"})
         oversized = await client.call_tool("semantic_search", {"query": "x" * 8193, "mode": "records"})
-        return result.structured_content, oversized.structured_content
+        former = await client.call_tool("semantic_search", {"query": "former engineer", "mode": "records"})
+        return result.structured_content, oversized.structured_content, former.structured_content
 
-    result, oversized = _run(server, flow)
+    result, oversized, former = _run(server, flow)
     assert result["results"][0]["best_record"]["id"] == "f"
     assert result["candidates"] is True
     assert oversized["error"] == "query_too_large"
+    assert former["results"][0]["best_record"]["id"] == "role"
+    assert former["results"][0]["best_record"]["historical"] is True
+    writer = open_db(path)
+    with writer:
+        writer.execute("UPDATE semantic_profiles SET projection = 'records-v1' WHERE profile = 'records-local'")
+    writer.close()
+    stale, _, _ = _run(server, flow)
+    assert stale["reason_code"] == "projection_mismatch"
+    assert "reindex" in stale["retry"]
 
 
 @_needs_sqlite_extensions
@@ -1039,14 +1055,14 @@ def test_remote_records_mcp_is_gated_and_removes_names(tmp_path: Path, monkeypat
     from people_context.adapters import neuraldeep_settings
     from people_context.adapters.sqlite import semantic_records
     from people_context.adapters.sqlite.semantic import SqliteProfileIndex
-    from people_context.adapters.sqlite.semantic_records import SqliteCurrentRecordProjectionReader
+    from people_context.adapters.sqlite.semantic_records import SqliteRecordProjectionReader
 
     class InitialDate(date):
         @classmethod
         def today(cls) -> date:
             return cls(2026, 1, 1)
 
-    monkeypatch.setattr(semantic_records, "date", InitialDate)
+    monkeypatch.setattr(semantic_records, "date", InitialDate, raising=False)
     path = tmp_path / "remote-records.db"
     conn = open_db(path)
     SqlitePeopleRepository(conn).save_person(Person(id="p", canonical_name="Tatiana"))
@@ -1062,15 +1078,15 @@ def test_remote_records_mcp_is_gated_and_removes_names(tmp_path: Path, monkeypat
             "sensitivity, provenance_source) "
             "VALUES ('future', 'p', 'role', 'future job', '2026', '2099-01-01', 'personal', 'test')"
         )
-    reader = SqliteCurrentRecordProjectionReader(conn)
+    reader = SqliteRecordProjectionReader(conn)
     records = reader.list_records()
     docs = [SemanticDocument(r.kind, r.entity_id, r.text) for r in records]
     mapping = {(r.kind, r.entity_id): (r.person_id, r.fingerprint) for r in records}
     SqliteProfileIndex(conn, "records-neuraldeep").publish(
         docs,
-        [[1.0, *([0.0] * 1023)]],
+        [[1.0, *([0.0] * 1023)] for _ in docs],
         SemanticIndexMetadata("neuraldeep/e5-large:1024:passage:query", 1024),
-        "records-current-v1",
+        "records-v2",
         lambda: docs,
         mapping,
         lambda: mapping,
@@ -1129,9 +1145,9 @@ def test_remote_records_mcp_is_gated_and_removes_names(tmp_path: Path, monkeypat
         def today(cls) -> date:
             return cls(2100, 1, 1)
 
-    monkeypatch.setattr(semantic_records, "date", FutureDate)
-    assert _run(server, flow)["incomplete"] is True
-    monkeypatch.setattr(semantic_records, "date", InitialDate)
+    monkeypatch.setattr(semantic_records, "date", FutureDate, raising=False)
+    assert _run(server, flow)["incomplete"] is False
+    monkeypatch.setattr(semantic_records, "date", InitialDate, raising=False)
     slow = True
 
     async def concurrent(client: Client) -> Any:
@@ -1154,11 +1170,9 @@ def test_remote_records_mcp_is_gated_and_removes_names(tmp_path: Path, monkeypat
     assert len(queries) == before
     writer = open_db(path)
     with writer:
-        writer.execute(
-            "UPDATE semantic_profiles SET projection = 'records-current-v1' WHERE profile = 'records-neuraldeep'"
-        )
+        writer.execute("UPDATE semantic_profiles SET projection = 'records-v2' WHERE profile = 'records-neuraldeep'")
     writer.close()
     hide = True
     result = _run(server, flow)
-    assert result["results"] == []
+    assert all(hit["best_record"]["id"] != "f" for hit in result["results"])
     assert result["incomplete"] is True
