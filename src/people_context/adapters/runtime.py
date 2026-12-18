@@ -388,7 +388,7 @@ def build_runtime(
             MODEL_DIMENSION,
             lambda: SqliteUnitOfWork(conn),
         ),
-        record_search=lambda profile: _create_record_search(conn, sqlite_repo, profile),
+        record_search=lambda profile: _create_record_search(conn, profile),
         remember_person=remember_person,
         manage_contacts=ManageContacts(repo, repo, audit, runtime_clock),
         edit_person=EditPerson(repo, repo, audit, runtime_clock),
@@ -524,7 +524,7 @@ def build_runtime(
     )
 
 
-def _create_record_search(conn: sqlite3.Connection, repo: SqlitePeopleRepository, profile: str) -> RecordSearch:
+def _create_record_search(conn: sqlite3.Connection, profile: str) -> RecordSearch:
     if conn.execute("SELECT 1 FROM semantic_profiles WHERE profile = ?", (profile,)).fetchone() is None:
         raise LookupError("not_built")
     reader = SqliteRecordProjectionReader(conn)
@@ -532,7 +532,6 @@ def _create_record_search(conn: sqlite3.Connection, repo: SqlitePeopleRepository
     return RecordSearch(
         SqliteProfileIndex(conn, profile),
         reader,
-        lambda query: SearchPeople(repo).execute(query, limit=100),
         profile,
         projection,
     )

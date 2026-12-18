@@ -29,7 +29,7 @@ def test_records_are_visible_and_stale_fingerprints_do_not_rank() -> None:
     index.publish(
         docs, [[1.0, 0.0]], SemanticIndexMetadata("test", 2), "records-v2", lambda: docs, mapping, lambda: mapping
     )
-    search = RecordSearch(index, reader, lambda _query: [])
+    search = RecordSearch(index, reader)
     assert search.execute("guide", [1.0, 0.0], 10)["results"][0]["best_record"]["id"] == "f"
     with conn:
         conn.execute("UPDATE facts SET sensitivity = 'sensitive' WHERE id = 'f'")
@@ -68,7 +68,7 @@ def test_pending_change_is_reindexed_on_next_search() -> None:
         def embed(self, texts: list[str]) -> list[list[float]]:
             return [[1.0, 0.0] for _ in texts]
 
-    search = RecordSearch(index, reader, lambda _query: [])
+    search = RecordSearch(index, reader)
     asyncio.run(search.refresh_pending(Provider))
     assert index.pending(32) == []
     assert search.execute("teacher", [1.0, 0.0], 10)["results"][0]["best_record"]["text"] == "job: teacher"

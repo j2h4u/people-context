@@ -1241,11 +1241,18 @@ def test_remote_records_prioritize_all_matching_names_before_global_cutoff(tmp_p
         ambiguous = await client.call_tool("semantic_search", {"query": "гид Татьяна", **common})
         full = await client.call_tool("semantic_search", {"query": "гид Татьяна Южная", **common})
         unnamed = await client.call_tool("semantic_search", {"query": "гид", **common})
-        return ambiguous.structured_content, full.structured_content, unnamed.structured_content
+        both = await client.call_tool("semantic_search", {"query": "гид Татьяна Южная Северова", **common})
+        return (
+            ambiguous.structured_content,
+            full.structured_content,
+            unnamed.structured_content,
+            both.structured_content,
+        )
 
-    ambiguous, full, unnamed = _run(server, flow)
+    ambiguous, full, unnamed, both = _run(server, flow)
     assert {item["person_id"] for item in ambiguous["results"][:2]} == {"p1", "p2"}
     assert all(item["best_record"]["id"].startswith("guide-") for item in ambiguous["results"][:2])
     assert full["results"][0]["person_id"] == "p2"
     assert unnamed["results"][0]["person_id"].startswith("noise-")
-    assert sent == ["гид", "гид", "гид"]
+    assert {item["person_id"] for item in both["results"][:2]} == {"p1", "p2"}
+    assert sent == ["гид", "гид", "гид", "гид"]

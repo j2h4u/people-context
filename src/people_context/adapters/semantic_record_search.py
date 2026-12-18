@@ -11,7 +11,6 @@ from typing import Any
 from people_context.adapters.sqlite.semantic import SqliteProfileIndex
 from people_context.adapters.sqlite.semantic_records import SqliteRecordProjectionReader
 from people_context.adapters.sqlite.unit_of_work import SqliteUnitOfWork
-from people_context.app.people.resolve import ResolutionCandidate
 from people_context.domain.tenure import span_end
 from people_context.ports.semantic import EmbeddingProvider, SemanticIndexMetadata
 
@@ -21,13 +20,11 @@ class RecordSearch:
         self,
         index: SqliteProfileIndex,
         records: SqliteRecordProjectionReader,
-        search_names: Callable[[str], list[ResolutionCandidate]],
         profile: str = "records-local",
         projection: str = "records-v2",
     ) -> None:
         self._index = index
         self._records = records
-        self._search_names = search_names
         self._profile = profile
         self._projection = projection
 
@@ -48,18 +45,24 @@ class RecordSearch:
         for owner, value in aliases:
             parts = tuple(re.findall(r"\w+", value.casefold()))
             candidates.extend((len(span), owner, span) for span in (parts, *((part,) for part in parts)))
-        matches = [
-            (length, owner, span)
-            for length, owner, span in candidates
-            if length and any(tuple(query_words[i : i + length]) == span for i in range(len(query_words) - length + 1))
-        ]
-        if not matches:
-            return set(), set()
-        longest = max(length for length, _, _ in matches)
-        return (
-            {owner for length, owner, _ in matches if length == longest},
-            {word for length, _, span in matches if length == longest for word in span},
-        )
+        matches: dict[tuple[int, int], set[str]] = {}
+        for length, owner, span in candidates:
+            if not length:
+                continue
+            for i in range(len(query_words) - length + 1):
+                if tuple(query_words[i : i + length]) == span:
+                    matches.setdefault((i, length), set()).add(owner)
+        owners: set[str] = set()
+        words: set[str] = set()
+        occupied: set[int] = set()
+        for (start, length), people in sorted(matches.items(), key=lambda item: (-item[0][1], item[0][0])):
+            positions = set(range(start, start + length))
+            if positions & occupied:
+                continue
+            occupied.update(positions)
+            owners.update(people)
+            words.update(query_words[start : start + length])
+        return owners, words
 
     def remote_query(self, query: str) -> str:
         """Remove recognized person-name words before a remote embedding call."""
