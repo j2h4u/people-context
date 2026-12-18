@@ -123,3 +123,72 @@ def test_fact_visibility_and_person_forget_remove_profile_vectors() -> None:
     conn.execute(f"INSERT INTO {table} VALUES ('fact:f', 'fact', ?)", (vector,))
     conn.execute("DELETE FROM persons WHERE id='p'")
     assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
+
+
+def test_pending_records_are_deduplicated_and_transactional() -> None:
+    conn = open_db(":memory:")
+    try:
+        _load_sqlite_vec(conn)
+    except RuntimeError:
+        pytest.skip("sqlite-vec not installed")
+    table = "semantic_profile_" + "d" * 64
+    conn.execute(
+        f"CREATE VIRTUAL TABLE {table} USING vec0(entity_id TEXT PRIMARY KEY, "
+        "kind TEXT PARTITION KEY, embedding FLOAT[3])"
+    )
+    conn.execute(
+        "INSERT INTO semantic_profiles (profile, table_name, model_id, dimension, projection) "
+        "VALUES ('records', ?, 'm', 3, 'records-v1')",
+        (table,),
+    )
+    install_profile_triggers(conn, table)
+    conn.execute(
+        "INSERT INTO persons (id, canonical_name, canonical_name_normalized, created_at, updated_at) "
+        "VALUES ('p', 'name', 'name', 'now', 'now')"
+    )
+    conn.execute("INSERT INTO organizations (id, name) VALUES ('o', 'org')")
+    conn.execute(
+        "INSERT INTO facts (id, person_id, predicate, value, recorded_at, provenance_source) "
+        "VALUES ('f', 'p', 'key', 'value', 'now', 'source')"
+    )
+    conn.execute(
+        "INSERT INTO affiliations (id, person_id, org_id, role, provenance_source, created_at) "
+        "VALUES ('a', 'p', 'o', 'role', 'source', 'now')"
+    )
+    conn.commit()
+    conn.execute("DELETE FROM semantic_profile_pending")
+    conn.commit()
+    conn.execute("UPDATE organizations SET name='new' WHERE id='o'")
+    conn.execute("UPDATE persons SET summary='changed' WHERE id='p'")
+    conn.execute("UPDATE facts SET value='changed' WHERE id='f'")
+    assert {tuple(row) for row in conn.execute("SELECT profile, kind, entity_id FROM semantic_profile_pending")} == {
+        ("records", "fact", "f"),
+        ("records", "affiliation", "a"),
+    }
+    conn.rollback()
+    assert conn.execute("SELECT count(*) FROM semantic_profile_pending").fetchone()[0] == 0
+
+
+def test_legacy_unrelated_fact_id_does_not_delete_person_vector() -> None:
+    from people_context.adapters.sqlite.semantic_invalidation import install_legacy_triggers
+
+    conn = open_db(":memory:")
+    try:
+        vec = _load_sqlite_vec(conn)
+    except RuntimeError:
+        pytest.skip("sqlite-vec not installed")
+    conn.execute(
+        "CREATE VIRTUAL TABLE semantic_vectors USING vec0(entity_id TEXT PRIMARY KEY, "
+        "kind TEXT PARTITION KEY, embedding FLOAT[3])"
+    )
+    install_legacy_triggers(conn)
+    conn.execute(
+        "INSERT INTO persons (id, canonical_name, canonical_name_normalized, created_at, updated_at) "
+        "VALUES ('p', 'name', 'name', 'now', 'now')"
+    )
+    conn.execute("INSERT INTO semantic_vectors VALUES (?, ?, ?)", ("same", "person", vec.serialize_float32([1, 2, 3])))
+    conn.execute(
+        "INSERT INTO facts (id, person_id, predicate, value, recorded_at, provenance_source) "
+        "VALUES ('same', 'p', 'key', 'value', 'now', 'source')"
+    )
+    assert conn.execute("SELECT count(*) FROM semantic_vectors").fetchone()[0] == 1

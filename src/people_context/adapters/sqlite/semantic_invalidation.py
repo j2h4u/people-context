@@ -41,15 +41,37 @@ def _install_triggers(conn: sqlite3.Connection, table: str, *, registered: bool)
         "affiliations": [f"entity_id = {affiliation}{{row}}.id"],
         "organizations": [f"entity_id IN (SELECT {affiliation}id FROM affiliations WHERE org_id = {{row}}.id)"],
     }
+    if not registered:
+        sources = {key: sources[key][:1] for key in ("persons", "aliases", "interactions")}
+    pending = {
+        "persons": [
+            ("fact", "SELECT id FROM facts WHERE person_id = {row}.id"),
+            ("affiliation", "SELECT id FROM affiliations WHERE person_id = {row}.id"),
+        ],
+        "facts": [("fact", "SELECT {row}.id AS id")],
+        "affiliations": [("affiliation", "SELECT {row}.id AS id")],
+        "organizations": [("affiliation", "SELECT id FROM affiliations WHERE org_id = {row}.id")],
+    }
     for source, predicates in sources.items():
         for event, rows in (("INSERT", ("NEW",)), ("UPDATE", ("OLD", "NEW")), ("DELETE", ("OLD",))):
             name = f"{table}_{source}_{event.lower()}"
             where = " OR ".join(p.format(row=row) for row in rows for p in predicates)
             dirty = f"UPDATE semantic_profiles SET dirty = 1 WHERE table_name = '{table}'; " if registered else ""
+            enqueue = ""
+            if registered:
+                for row in rows:
+                    for kind, query in pending.get(source, []):
+                        ids = query.format(row=row)
+                        enqueue += (
+                            "INSERT INTO semantic_profile_pending (profile, kind, entity_id) "
+                            f"SELECT profile, '{kind}', ids.id FROM semantic_profiles, ({ids}) AS ids "
+                            f"WHERE table_name = '{table}' AND projection = 'records-v1' "
+                            "ON CONFLICT DO NOTHING; "
+                        )
             conn.execute(
                 f"CREATE TRIGGER IF NOT EXISTS {name} BEFORE {event} ON {source} BEGIN "
                 f"DELETE FROM {table} WHERE {where}; "
-                f"{dirty}END"
+                f"{dirty}{enqueue}END"
             )
 
 
