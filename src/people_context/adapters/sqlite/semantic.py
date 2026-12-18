@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from types import ModuleType
 
@@ -64,7 +64,7 @@ class SqliteProfileIndex:
     def publish(
         self,
         documents: list[SemanticDocument],
-        vectors: list[list[float]],
+        vectors: Sequence[Sequence[float]],
         metadata: SemanticIndexMetadata,
         projection: str,
         current_documents: Callable[[], list[SemanticDocument]],
@@ -98,8 +98,8 @@ class SqliteProfileIndex:
             self._conn.execute(f"DELETE FROM {self._table}")
             self._conn.executemany(
                 f"INSERT INTO {self._table} (entity_id, kind, embedding) VALUES (?, ?, ?)",
-                [(f"{doc.kind}:{doc.entity_id}", doc.kind, self._serialize(vec))
-                 for doc, vec in zip(documents, vectors, strict=True)],
+                ((f"{doc.kind}:{doc.entity_id}", doc.kind, self._serialize(vec))
+                 for doc, vec in zip(documents, vectors, strict=True)),
             )
             self._conn.execute(
                 "INSERT INTO semantic_profiles (profile, table_name, model_id, dimension, projection, dirty) "
@@ -182,7 +182,7 @@ class SqliteProfileIndex:
             )
 
     @staticmethod
-    def _validate(vector: list[float], dimension: int) -> None:
+    def _validate(vector: Sequence[float], dimension: int) -> None:
         if len(vector) != dimension or not all(math.isfinite(value) for value in vector) or not any(vector):
             raise ValueError("invalid semantic vector")
 

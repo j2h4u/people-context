@@ -224,3 +224,95 @@ def test_unrelated_changes_leave_record_profile_clean() -> None:
     )
     assert conn.execute("SELECT dirty FROM semantic_profiles WHERE profile='records'").fetchone()[0] == 0
     assert conn.execute("SELECT count(*) FROM semantic_profile_pending").fetchone()[0] == 0
+
+
+def test_v2_summary_is_queued_and_removed() -> None:
+    conn = open_db(":memory:")
+    vec = _load_sqlite_vec(conn)
+    table = "semantic_profile_" + "f" * 64
+    conn.execute(
+        f"CREATE VIRTUAL TABLE {table} USING vec0(entity_id TEXT PRIMARY KEY, "
+        "kind TEXT PARTITION KEY, embedding FLOAT[3])"
+    )
+    conn.execute(
+        "INSERT INTO semantic_profiles (profile, table_name, model_id, dimension, projection) "
+        "VALUES ('v2', ?, 'm', 3, 'records-v2')",
+        (table,),
+    )
+    install_profile_triggers(conn, table)
+    conn.execute(
+        "INSERT INTO persons (id, canonical_name, canonical_name_normalized, created_at, updated_at) "
+        "VALUES ('p', 'n', 'n', 'x', 'x')"
+    )
+    conn.execute(f"INSERT INTO {table} VALUES ('summary:p', 'summary', ?)", (vec.serialize_float32([1, 2, 3]),))
+    conn.execute("DELETE FROM semantic_profile_pending")
+    conn.execute("UPDATE persons SET summary='new' WHERE id='p'")
+    assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
+    assert tuple(conn.execute("SELECT kind, entity_id FROM semantic_profile_pending").fetchone()) == ("summary", "p")
+
+
+def test_v2_dependent_organization_and_participant_changes() -> None:
+    conn = open_db(":memory:")
+    vec = _load_sqlite_vec(conn)
+    table = "semantic_profile_" + "9" * 64
+    conn.execute(
+        f"CREATE VIRTUAL TABLE {table} USING vec0(entity_id TEXT PRIMARY KEY, "
+        "kind TEXT PARTITION KEY, embedding FLOAT[3])"
+    )
+    conn.execute(
+        "INSERT INTO semantic_profiles (profile, table_name, model_id, dimension, projection) "
+        "VALUES ('v2', ?, 'm', 3, 'records-v2')",
+        (table,),
+    )
+    install_profile_triggers(conn, table)
+    conn.execute(
+        "INSERT INTO persons (id, canonical_name, canonical_name_normalized, created_at, updated_at) "
+        "VALUES ('p', 'n', 'n', 'x', 'x')"
+    )
+    conn.execute("INSERT INTO organizations (id, name) VALUES ('o', 'org')")
+    conn.execute(
+        "INSERT INTO education (id, person_id, org_id, provenance_source, created_at) VALUES ('e', 'p', 'o', 's', 'x')"
+    )
+    conn.execute("INSERT INTO interactions (id, summary, occurred_at, provenance_source) VALUES ('i', 's', 'x', 's')")
+    conn.execute("INSERT INTO interaction_participants VALUES ('i', 'p')")
+    vector = vec.serialize_float32([1, 2, 3])
+    conn.execute(f"INSERT INTO {table} VALUES ('education:e', 'education', ?)", (vector,))
+    conn.execute(f"INSERT INTO {table} VALUES ('interaction:1:ip', 'interaction', ?)", (vector,))
+    conn.execute("DELETE FROM semantic_profile_pending")
+    conn.commit()
+    conn.execute("UPDATE organizations SET name = 'new' WHERE id = 'o'")
+    conn.execute("DELETE FROM interaction_participants WHERE interaction_id='i' AND person_id='p'")
+    assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
+    assert {tuple(row) for row in conn.execute("SELECT kind, entity_id FROM semantic_profile_pending")} == {
+        ("education", "e"),
+        ("interaction", "1:ip"),
+    }
+    conn.rollback()
+    assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 2
+
+
+def test_v2_trigger_lifecycle_removes_every_trigger() -> None:
+    from people_context.adapters.sqlite.semantic_invalidation import drop_profile_triggers
+
+    conn = open_db(":memory:")
+    _load_sqlite_vec(conn)
+    table = "semantic_profile_" + "8" * 64
+    conn.execute(
+        f"CREATE VIRTUAL TABLE {table} USING vec0(entity_id TEXT PRIMARY KEY, "
+        "kind TEXT PARTITION KEY, embedding FLOAT[3])"
+    )
+    install_profile_triggers(conn, table)
+    install_profile_triggers(conn, table)
+    assert (
+        conn.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name LIKE ?", (table + "%",)
+        ).fetchone()[0]
+        > 0
+    )
+    drop_profile_triggers(conn, table)
+    assert (
+        conn.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name LIKE ?", (table + "%",)
+        ).fetchone()[0]
+        == 0
+    )
