@@ -106,3 +106,20 @@ def test_slow_stream_is_bounded(monkeypatch):
         provider.embed(["one"])
     assert time.monotonic() - start < 1
     assert provider.errors == 1
+
+
+def test_successful_retry_counts_only_failed_attempt(monkeypatch):
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx2.Response(429, headers={"retry-after": "0"})
+        return httpx2.Response(200, json={"data": [{"index": 0, "embedding": [1.0] * 1024}]})
+
+    original = httpx2.AsyncClient
+    monkeypatch.setattr(httpx2, "AsyncClient", lambda **kwargs: original(transport=httpx2.MockTransport(respond)))
+    provider = NeuralDeepEmbeddingProvider("https://api.neuraldeep.ru/v1", "secret")
+    assert len(provider.embed(["one"])) == 1
+    assert provider.attempts == 2
+    assert provider.errors == 1

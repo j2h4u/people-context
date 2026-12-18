@@ -28,7 +28,9 @@ class NeuralDeepEmbeddingProvider:
     model_id = "neuraldeep/e5-large:1024:passage:query"
     dimension = 1024
 
-    def __init__(self, endpoint: str, api_key: str | None = None, *, max_total_attempts: int = 1000, timeout: float = 600.0) -> None:
+    def __init__(
+        self, endpoint: str, api_key: str | None = None, *, max_total_attempts: int = 1000, timeout: float = 600.0
+    ) -> None:
         try:
             url = urlsplit(endpoint)
             port = url.port
