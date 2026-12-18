@@ -49,16 +49,31 @@ class SqliteProfileIndex:
         ).fetchone()
         return None if row is None else SemanticIndexMetadata(model_id=row[0], dimension=row[1])
 
-    def search(self, kind: str, vector: list[float], limit: int) -> list[VectorSearchHit]:
+    def search(
+        self, kind: str, vector: list[float], limit: int, person_ids: Sequence[str] | None = None
+    ) -> list[VectorSearchHit]:
+        """Rank vectors belonging to the selected people, or all vectors when omitted."""
         metadata = self.get_metadata()
         if metadata is None:
             raise SqliteVecNotAvailableError("semantic profile is missing")
         self._validate(vector, metadata.dimension)
-        rows = self._conn.execute(
-            f"SELECT entity_id, distance FROM {self._table} "
-            "WHERE embedding MATCH ? AND kind = ? AND k = ? ORDER BY distance",
-            (self._serialize(vector), kind, limit),
-        ).fetchall()
+        if person_ids is not None:
+            if not person_ids:
+                return []
+            rows = self._conn.execute(
+                f"SELECT entity_id, distance FROM {self._table} "
+                "WHERE embedding MATCH ? AND kind = ? AND entity_id IN ("
+                "SELECT kind || ':' || entity_id FROM semantic_profile_records "
+                "WHERE profile = ? AND kind = ? AND person_id IN (SELECT value FROM json_each(?))"
+                ") AND k = ? ORDER BY distance",
+                (self._serialize(vector), kind, self._profile, kind, json.dumps(list(person_ids)), limit),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                f"SELECT entity_id, distance FROM {self._table} "
+                "WHERE embedding MATCH ? AND kind = ? AND k = ? ORDER BY distance",
+                (self._serialize(vector), kind, limit),
+            ).fetchall()
         return [VectorSearchHit(entity_id=row[0][len(kind) + 1 :], distance=float(row[1])) for row in rows]
 
     def publish(

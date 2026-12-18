@@ -70,3 +70,15 @@ def test_legacy_update_and_query_reject_zero_vectors() -> None:
     with pytest.raises(ValueError, match="invalid semantic vector"):
         index.search("person", [0.0] * 256, 1)
     assert index.search("person", vector, 1)[0].entity_id == "one"
+
+
+def test_filtered_search_ranks_only_selected_people() -> None:
+    conn = open_db(":memory:")
+    index = SqliteProfileIndex(conn, "records")
+    docs = [SemanticDocument("fact", "best", "a"), SemanticDocument("fact", "selected", "b")]
+    records = {("fact", "best"): ("other", "a"), ("fact", "selected"): ("chosen", "b")}
+    index.publish(docs, [[1.0, 0.0], [0.0, 1.0]], SemanticIndexMetadata("m", 2), "records-v2",
+                  lambda: docs, records, lambda: records)
+    assert [hit.entity_id for hit in index.search("fact", [1.0, 0.0], 1)] == ["best"]
+    assert [hit.entity_id for hit in index.search("fact", [1.0, 0.0], 1, ["chosen"])] == ["selected"]
+    assert index.search("fact", [1.0, 0.0], 1, []) == []
