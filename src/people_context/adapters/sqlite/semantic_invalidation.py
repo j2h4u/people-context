@@ -58,7 +58,7 @@ def _install_triggers(conn: sqlite3.Connection, table: str, *, registered: bool)
             where = " OR ".join(p.format(row=row) for row in rows for p in predicates)
             dirty = (
                 f"UPDATE semantic_profiles SET dirty = 1 WHERE table_name = '{table}' "
-                "AND (projection != 'records-v1' OR EXISTS "
+                "AND (projection NOT IN ('records-v1', 'records-current-v1') OR EXISTS "
                 "(SELECT 1 FROM semantic_profile_pending WHERE profile = semantic_profiles.profile)); "
                 if registered
                 else ""
@@ -71,7 +71,7 @@ def _install_triggers(conn: sqlite3.Connection, table: str, *, registered: bool)
                         enqueue += (
                             "INSERT INTO semantic_profile_pending (profile, kind, entity_id) "
                             f"SELECT profile, '{kind}', ids.id FROM semantic_profiles, ({ids}) AS ids "
-                            f"WHERE table_name = '{table}' AND projection = 'records-v1' "
+                            f"WHERE table_name = '{table}' AND projection IN ('records-v1', 'records-current-v1') "
                             "ON CONFLICT DO NOTHING; "
                         )
             conn.execute(

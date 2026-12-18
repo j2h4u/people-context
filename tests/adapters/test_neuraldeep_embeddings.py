@@ -123,3 +123,17 @@ def test_successful_retry_counts_only_failed_attempt(monkeypatch):
     assert len(provider.embed(["one"])) == 1
     assert provider.attempts == 2
     assert provider.errors == 1
+
+
+def test_records_provider_requires_explicit_gate_and_key(monkeypatch):
+    from people_context.adapters.neuraldeep_settings import create_records_provider
+
+    monkeypatch.delenv("PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS", raising=False)
+    monkeypatch.delenv("NEURALDEEP_PRIMARY_KEY", raising=False)
+    with pytest.raises(ValueError, match="disabled"):
+        create_records_provider()
+    monkeypatch.setenv("PEOPLE_CONTEXT_ENABLE_NEURALDEEP_RECORDS", "1")
+    with pytest.raises(ValueError, match="missing"):
+        create_records_provider()
+    monkeypatch.setenv("NEURALDEEP_PRIMARY_KEY", "test-key")
+    assert create_records_provider().dimension == 1024

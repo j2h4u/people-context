@@ -72,3 +72,54 @@ def test_pending_change_is_reindexed_on_next_search() -> None:
     asyncio.run(search.refresh_pending(Provider))
     assert index.pending(32) == []
     assert search.execute("teacher", [1.0, 0.0], 10)["results"][0]["best_record"]["text"] == "job: teacher"
+
+
+def test_remote_projection_excludes_noncurrent_and_sensitive_records() -> None:
+    from people_context.adapters.sqlite.semantic_records import SqliteCurrentRecordProjectionReader
+
+    conn = open_db(":memory:")
+    with conn:
+        conn.execute(
+            "INSERT INTO persons (id, canonical_name, canonical_name_normalized, created_at, updated_at) "
+            "VALUES ('p', 'Private Name', 'private name', '2026', '2026')"
+        )
+        for record_id, start, end, sensitivity in [
+            ("current", None, None, "personal"),
+            ("past", "2000-01-01", "2001-01-01", "public"),
+            ("future", "2998-01-01", None, "public"),
+            ("secret", None, None, "sensitive"),
+        ]:
+            conn.execute(
+                "INSERT INTO facts (id, person_id, predicate, value, recorded_at, sensitivity, provenance_source, "
+                "valid_from, valid_to) VALUES (?, 'p', 'role', 'teacher', '2026', ?, 'test', ?, ?)",
+                (record_id, sensitivity, start, end),
+            )
+    reader = SqliteCurrentRecordProjectionReader(conn)
+    records = reader.list_records()
+    assert [(r.entity_id, r.text) for r in records] == [("current", "role: teacher")]
+    assert reader.get_record("fact", "past") is None
+    assert len(SqliteRecordProjectionReader(conn).list_records()) == 3
+
+
+def test_remote_profile_invalidation_enqueues_changed_record() -> None:
+    conn = open_db(":memory:")
+    with conn:
+        conn.execute(
+            "INSERT INTO persons (id, canonical_name, canonical_name_normalized, created_at, updated_at) "
+            "VALUES ('p', 'Name', 'name', '2026', '2026')"
+        )
+        conn.execute(
+            "INSERT INTO facts (id, person_id, predicate, value, recorded_at, sensitivity, provenance_source) "
+            "VALUES ('f', 'p', 'role', 'teacher', '2026', 'public', 'test')"
+        )
+    reader = SqliteRecordProjectionReader(conn)
+    records = reader.list_records()
+    docs = [SemanticDocument(r.kind, r.entity_id, r.text) for r in records]
+    mapping = {(r.kind, r.entity_id): (r.person_id, r.fingerprint) for r in records}
+    index = SqliteProfileIndex(conn, "records-neuraldeep")
+    index.publish(docs, [[1.0, 0.0]], SemanticIndexMetadata("test", 2), "records-current-v1",
+                  lambda: docs, mapping, lambda: mapping)
+    with conn:
+        conn.execute("UPDATE facts SET value = 'guide' WHERE id = 'f'")
+    assert index.pending(32) == [("fact", "f")]
+    assert index.is_dirty()
