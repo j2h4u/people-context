@@ -3,6 +3,7 @@ import pytest
 pytest.importorskip("sqlite_vec")
 
 from people_context.adapters.sqlite import open_db
+from people_context.adapters.sqlite.db import _discover_migrations
 from people_context.adapters.sqlite.semantic import (
     SqliteProfileIndex,
     create_sqlite_vector_index,
@@ -24,7 +25,8 @@ def test_profiles_publish_independently_and_reject_stale_rebuild() -> None:
     assert a.search("person", [1.0, 0.0], 1)[0].distance == pytest.approx(0)
     assert b.search("person", [0.0, 1.0], 1)[0].distance == pytest.approx(0)
     rollback_semantic_profiles(conn)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 15
+    predecessor = max(version for version, _ in _discover_migrations() if version < 18)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == predecessor
 
 
 def test_repair_requires_unchanged_profile_and_pending_record() -> None:
