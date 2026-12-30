@@ -42,6 +42,7 @@ SERVER_INSTRUCTIONS = (
     "people-context stores durable, local-first knowledge about the people in the user's life: "
     "their names and aliases, how they relate to the user, their organisations and roles, and "
     "relevant past interactions. "
+    "The full usage guide is the `people-context://guide` resource; `people-context://self` is the user's own record. "
     "When the user mentions someone by name, nickname, or partial reference, call `resolve_person` "
     "first to find who they mean — prefer resolving before asking the user who someone is. "
     "After resolving an identity, use `get_person_context` for a bounded, sensitivity-aware context bundle. "
@@ -55,7 +56,6 @@ SERVER_INSTRUCTIONS = (
     "Ordinary read tools that take a `person_id` also accept `person` (a name) in its place; "
     + _ID_ONLY_TOOLS
     + " take ids only. "
-    "The full usage guide is the `people-context://guide` resource; `people-context://self` is the user's own record. "
     "Read-only tools are safe to call freely; write and destructive tools are annotated so the client "
     "can gate them behind its normal approval flow."
 )
