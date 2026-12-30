@@ -19,15 +19,15 @@ services:
           import urllib.error
           import urllib.request
           try:
-              urllib.request.urlopen("http://127.0.0.1:80/mcp", timeout=3)
+              urllib.request.urlopen("http://127.0.0.1:80/mcp", timeout=25)
           except urllib.error.HTTPError as error:
               assert error.code == 406
           else:
               raise SystemExit("Expected the MCP endpoint to reject a missing Accept header")
       interval: 30s
-      timeout: 5s
+      timeout: 30s
       retries: 3
-      start_period: 10s
+      start_period: 180s
 volumes:
   people-context-data:
 networks:
