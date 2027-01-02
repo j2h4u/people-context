@@ -11,10 +11,10 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from mcp.types import ToolAnnotations
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
 from people_context.adapters.mcp.security import SENSITIVE_CONTEXT_ENV, process_elevation_enabled
 from people_context.adapters.mcp.tools.references import resolve_reference
@@ -155,7 +155,9 @@ def register(mcp: MCPServer, deps: RuntimeUseCases) -> None:
     @flag_refusals
     async def semantic_search(
         query: str,
-        kinds: list[str] | None = None,
+        kinds: Annotated[
+            list[str] | None, Field(description="Any of `person`, `interaction`; omit to search both.")
+        ] = None,
         limit: int = 10,
         profile: str | None = None,
         mode: str | None = None,
